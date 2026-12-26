@@ -166,5 +166,18 @@ cd sleep-dashboard-backend && mvn test
 
 # 前端生产构建验证
 cd vue-frontend && npm run build
+
+# 实时流规则与滚动窗口离线单测（4/4 通过）
+pytest realtime/test_realtime_logic.py -v
 ```
 仓库已配置 [.github/workflows/ci.yml](.github/workflows/ci.yml)，自动执行 Spring Boot JUnit 测试与 Vue 生产构建。
+
+---
+
+## 6. 实时流监控扩展（Kafka KRaft + Apache Flink 1.19）
+
+新增独立轻量化实时告警链路（不干扰离线批处理栈，详见 [realtime/README.md](realtime/README.md)）：
+- `docker/docker-compose.realtime.yml`：无 ZooKeeper 的 **Kafka 3.8 KRaft** + **Flink 1.19**（含 `sleep_events` / `sleep_alerts` / `sleep_region_metrics` 3 分区 Topic 自动初始化）；
+- `realtime/producer.py`：读取 `smartwatch_sleep_dataset.csv` 模拟可穿戴手环 JSON 上报（支持 `--dry-run` 离线验证，实测前 2,000 条命中 299 条高危事件 / `14.95%`）；
+- `realtime/flink_sleep_job.py`：PyFlink Table API / SQL 流作业，配置 `5s` 事件时间 **Watermark** 与 `30s` Checkpoint，双路输出高危告警（`spo2_min_pct < 93` / `apnea_risk_score >= 30` / `sleep_score < 50`）及 **5 分钟滚动窗口**区域指标；
+- `realtime/alert_sink.py` + `realtime/sql/rt_sleep_alert.sql`：基于 MD5 `alert_id` 幂等 Upsert 写入 MySQL `rt_sleep_alert`。
