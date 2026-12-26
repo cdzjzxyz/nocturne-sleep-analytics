@@ -1,0 +1,64 @@
+# YARN 资源调度叠加配置（与现有 docker-compose.yml 共享 HDFS 与 bigdata-net，不干扰 Standalone 模式）
+# 启动命令: docker compose -f docker/docker-compose.yml -f docker/docker-compose.yarn.yml up -d
+# Web UI: ResourceManager http://localhost:8088 | HistoryServer http://localhost:8188
+
+services:
+  resourcemanager:
+    image: bde2020/hadoop-resourcemanager:2.0.0-hadoop3.2.1-java8
+    container_name: resourcemanager
+    hostname: resourcemanager
+    restart: unless-stopped
+    depends_on:
+      - namenode
+      - datanode1
+      - datanode2
+      - datanode3
+    env_file:
+      - ./hadoop.env
+    environment:
+      SERVICE_PRECONDITION: "namenode:9000 namenode:9870 datanode1:9864"
+      YARN_CONF_yarn_resourcemanager_hostname: resourcemanager
+      YARN_CONF_yarn_nodemanager_vmem___check___enabled: "false"
+    ports:
+      - "8088:8088"
+    networks:
+      - bigdata-net
+
+  nodemanager1:
+    image: bde2020/hadoop-nodemanager:2.0.0-hadoop3.2.1-java8
+    container_name: nodemanager1
+    hostname: nodemanager1
+    restart: unless-stopped
+    depends_on:
+      - resourcemanager
+    env_file:
+      - ./hadoop.env
+    environment:
+      SERVICE_PRECONDITION: "namenode:9000 namenode:9870 resourcemanager:8088"
+      YARN_CONF_yarn_resourcemanager_hostname: resourcemanager
+      # 单机 WSL2 / Docker 内存保护与防 Container 误杀参数
+      YARN_CONF_yarn_nodemanager_resource_memory___mb: "4096"
+      YARN_CONF_yarn_nodemanager_resource_cpu___vcores: "2"
+      YARN_CONF_yarn_nodemanager_vmem___check___enabled: "false"
+      YARN_CONF_yarn_nodemanager_pmem___check___enabled: "true"
+    ports:
+      - "8042:8042"
+    networks:
+      - bigdata-net
+
+  historyserver:
+    image: bde2020/hadoop-historyserver:2.0.0-hadoop3.2.1-java8
+    container_name: historyserver
+    hostname: historyserver
+    restart: unless-stopped
+    depends_on:
+      - resourcemanager
+    env_file:
+      - ./hadoop.env
+    environment:
+      SERVICE_PRECONDITION: "namenode:9000 namenode:9870 resourcemanager:8088"
+      YARN_CONF_yarn_timeline___service_enabled: "false"
+    ports:
+      - "8188:8188"
+    networks:
+      - bigdata-net

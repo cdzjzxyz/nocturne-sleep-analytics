@@ -217,3 +217,11 @@ pytest hbase/test_hbase_design.py -v
 面向海量设备点查场景补充 **HBase** 预分区宽表设计（详见 [hbase/README.md](hbase/README.md)，当前 19,962 条演示数据仍由 MySQL 支撑）：
 - `hbase/schema.hbase`：`sleep_ns:user_sleep_profile` 按 8 预分区（`01..07`）建表，拆分 `cf_metric` / `cf_physio` / `cf_env` 三列族并开启 `SNAPPY` 与 1 年 TTL；
 - `hbase/rowkey.py`：`crc32` 加盐防热点 + `99999999 - yyyymmdd` 日期倒排 RowKey 编码，支持 `PrefixFilter` 倒序拉取最新睡眠档案。
+
+---
+
+## 10. YARN 双模式资源调度（不干扰 Standalone 日常开发）
+
+`spark-apps/run_pipeline.py` 未写死 `.master(...)`，可直接切换至 **Hadoop 3.2.1 YARN**（详见 [yarn/README.md](yarn/README.md)）：
+- `docker/docker-compose.yarn.yml`：叠加启动 `ResourceManager` + `NodeManager` + `HistoryServer`（复用同一套 HDFS 与 `bigdata-net`，关闭 WSL2 易误杀的 `vmem-check` 并限制 4096MB/2vCore）；
+- `yarn/submit_yarn_cluster.sh`：以 `--master yarn --deploy-mode cluster` 提交同一份流水线（含 `memoryOverhead=384m`）。
