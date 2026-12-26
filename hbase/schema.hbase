@@ -1,0 +1,17 @@
+-- Nocturne 个人睡眠档案宽表 - HBase Shell 建表脚本
+-- 执行示例: hbase shell /opt/hbase-init/schema.hbase
+-- 设计要点：
+--   1. RowKey = <2位盐值 00..07>_<user_id>_<99999999 - yyyymmdd>
+--   2. 按 8 个预分区（01..07）打散写入，避免单 RegionServer 热点
+--   3. 日期倒排，支持个人睡眠档案（屏 2）按前缀扫码 O(k) 倒序拉取最新 N 天记录
+--   4. 按访问热度拆分为 3 个列族，开启 Snappy 压缩与 1 年 TTL
+
+create_namespace 'sleep_ns'
+
+create 'sleep_ns:user_sleep_profile',
+  {NAME => 'cf_metric', VERSIONS => 1, COMPRESSION => 'SNAPPY', TTL => 31536000},
+  {NAME => 'cf_physio', VERSIONS => 1, COMPRESSION => 'SNAPPY', TTL => 31536000},
+  {NAME => 'cf_env',    VERSIONS => 1, COMPRESSION => 'SNAPPY', TTL => 31536000},
+  SPLITS => ['01', '02', '03', '04', '05', '06', '07']
+
+describe 'sleep_ns:user_sleep_profile'

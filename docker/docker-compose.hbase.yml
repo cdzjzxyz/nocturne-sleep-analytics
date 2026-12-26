@@ -1,0 +1,16 @@
+# 独立轻量化 HBase Standalone（Thrift 9095 + Master Web UI 16010）
+# 启动: docker compose -f docker/docker-compose.hbase.yml up -d
+# 说明：与离线 HDFS/Spark 栈解耦，默认端口映射避开常见冲突；可通过 HBASE_IMAGE 覆盖镜像。
+
+services:
+  hbase:
+    image: "${HBASE_IMAGE:-harisekhon/hbase:2.1}"
+    container_name: nocturne-hbase
+    hostname: nocturne-hbase
+    restart: unless-stopped
+    ports:
+      - "16010:16010" # HBase Master Web UI
+      - "9095:9090"   # Thrift Server
+      - "2181:2181"   # Embedded ZooKeeper
+    volumes:
+      - ../hbase/schema.hbase:/opt/hbase-init/schema.hbase:ro

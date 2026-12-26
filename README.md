@@ -175,6 +175,9 @@ pytest orchestration/test_orchestration.py -v
 
 # ClickHouse OLAP 建模与 CSV Schema 对齐单测（5/5 通过）
 pytest olap/test_olap_schema.py -v
+
+# HBase RowKey 加盐与 8 预分区均衡性单测（4/4 通过）
+pytest hbase/test_hbase_design.py -v
 ```
 仓库已配置 [.github/workflows/ci.yml](.github/workflows/ci.yml)，自动执行 Spring Boot JUnit 测试与 Vue 生产构建。
 
@@ -206,3 +209,11 @@ pytest olap/test_olap_schema.py -v
 - `olap/sql/clickhouse_ddl.sql`：`ReplacingMergeTree` 按月分区 + `LowCardinality` 低基数压缩 + `AggregatingMergeTree` 预聚合状态表与物化视图；
 - `olap/sql/olap_queries.sql`：分位数统计（P50/P95）、2D 温湿度热力桶、`*Merge` 物化视图读取与高危筛查 4 条典型查询；
 - `olap/load_csv_to_ch.py`：HTTP `TabSeparated` 批量导入脚本（`--dry-run --limit 2000` 实测校验 30 列 / `298,560` 字节载荷）。
+
+---
+
+## 9. HBase 个人睡眠档案宽表扩展
+
+面向海量设备点查场景补充 **HBase** 预分区宽表设计（详见 [hbase/README.md](hbase/README.md)，当前 19,962 条演示数据仍由 MySQL 支撑）：
+- `hbase/schema.hbase`：`sleep_ns:user_sleep_profile` 按 8 预分区（`01..07`）建表，拆分 `cf_metric` / `cf_physio` / `cf_env` 三列族并开启 `SNAPPY` 与 1 年 TTL；
+- `hbase/rowkey.py`：`crc32` 加盐防热点 + `99999999 - yyyymmdd` 日期倒排 RowKey 编码，支持 `PrefixFilter` 倒序拉取最新睡眠档案。
