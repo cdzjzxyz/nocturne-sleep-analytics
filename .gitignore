@@ -1,0 +1,38 @@
+# Personal summaries, mentor reviews, defense scripts & workspace artifacts
+.workbuddy/
+个人总结_*.md
+指导老师评语_*.md
+实习内容_*.md
+答辩演讲稿.*
+*.pptx
+*.docx
+*.pdf
+~$*
+*.bak*
+
+# Java / Maven build artifacts
+sleep-dashboard-backend/target/
+*.class
+*.war
+
+# Node / Frontend build artifacts
+vue-frontend/node_modules/
+vue-frontend/dist/
+vue-frontend/.vite/
+
+# Python caches & virtual environments
+**/__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Secrets & logs
+.env
+.env.local
+*.log
+
+# IDE & OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

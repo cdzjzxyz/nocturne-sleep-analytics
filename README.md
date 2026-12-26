@@ -1,0 +1,157 @@
+# Nocturne：睡眠健康大数据分析与 AI 智能诊断平台
+
+[![Hadoop](https://img.shields.io/badge/Hadoop-3.2.1-red.svg)](https://hadoop.apache.org/)
+[![Spark](https://img.shields.io/badge/Spark-3.5.6-orange.svg)](https://spark.apache.org/)
+[![Hive](https://img.shields.io/badge/Hive-2.3.2-blue.svg)](https://hive.apache.org/)
+[![Spring Boot](https://img.shields.io/badge/Spring_Boot-2.7.18-green.svg)](https://spring.io/projects/spring-boot)
+[![Vue](https://img.shields.io/badge/Vue-3.4-brightgreen.svg)](https://vuejs.org/)
+[![Docker](https://img.shields.io/badge/Docker-3_DN_+_2_Worker-blue.svg)](#)
+
+全链路分布式睡眠健康大数据与 AI 智能诊断平台，完整覆盖 **HDFS 三副本分布式存储 → Hive 四层数仓（ODS / DWD / DWS / ADS）→ Spark 3.5 真实多节点集群计算与 MLlib/PMML 建模 → MySQL & Elasticsearch 双存储服务层 → Spring Boot 业务网关（JWT 鉴权 + PMML 毫秒推理 + Tool Calling & SSE 流式 AI 智能体）→ Vue 3 Obsidian Minimal 多屏可视化工作台**。
+
+---
+
+## 1. 系统架构与数据流向
+
+```mermaid
+graph TD
+    subgraph DataSource [原始数据源]
+        CSV["smartwatch_sleep_dataset.csv<br/>19,962 条有效可穿戴监测记录 / 2,000 用户"]
+    end
+
+    subgraph BigDataCluster [分布式大数据集群 · Docker]
+        HDFS["HDFS 集群<br/>1 NameNode + 3 DataNode (三副本)"]
+        Hive["Hive 2.3.2 四层数仓<br/>ODS / DWD / DWS / ADS"]
+        Spark["Spark 3.5.6 Standalone<br/>1 Master + 2 Worker 并行计算"]
+        ES["Elasticsearch 7.17.9<br/>sleep_records 强类型索引"]
+    end
+
+    subgraph AppService [业务网关与智能体服务 · Spring Boot :8888]
+        MySQL[("MySQL 8.0<br/>14 张业务表 + sys_user")]
+        SB["Spring Boot 2.7.18<br/>JWT 鉴权 · PBKDF2-SHA256 · 真实 SQL 人群切片"]
+        PMML["JPMML Evaluator<br/>RandomForestRegressor 毫秒级内存推理"]
+        Agent["Nocturne AI Agent<br/>Function Calling (3 工具) + 3 轮熔断 + SSE 流式"]
+    end
+
+    subgraph FrontendApp [Obsidian Minimal 前端工作台 · Vue 3]
+        Vue["Vue 3 + Vite 5 + ECharts 5 / ECharts-GL<br/>5 大业务看板 + 420px AI 诊断抽屉"]
+    end
+
+    CSV -->|1. 上传 HDFS| HDFS
+    HDFS -->|2. ODS/DWD 真实清洗| Hive
+    Hive -->|3. 并行聚合 + KMeans/PCA + RF 训练| Spark
+    Spark -->|4. 导出同步 PMML| PMML
+    Spark -->|5. mapPartitions 分布式 Bulk| ES
+    Spark -->|6. 批量重写 14 张表| MySQL
+    PMML --> SB
+    MySQL --> SB
+    ES --> SB
+    Agent <-->|查询全量/个人画像 & 调用 PMML| SB
+    Vue <-->|REST API + SSE 流式| SB
+```
+
+---
+
+## 2. 核心工程与算法亮点
+
+1. **真实多节点分布式集群与性能调优**：
+   - 编排 **1 NameNode + 3 DataNode（`dfs.replication=3`）+ 1 Spark Master + 2 Spark Worker + Hive + MySQL + Elasticsearch**。
+   - 合理设置 `spark.sql.shuffle.partitions=4`，将 Python UDF 改写为 JVM 原生 `F.when().otherwise()` 与 `vector_to_array`，ES 写入改用 `rdd.mapPartitions` 分布式 `_bulk`（杜绝 Driver OOM），MySQL 开启 `rewriteBatchedStatements=true`，全流程 8 步链路实测耗时 **81.6 秒**。
+2. **数据真实性与端到端模型一致性**：
+   - 严格遵循无篡改清洗原则（仅执行去重、物理边界校验、四阶段时长归一化），DWD / DWS / ADS 14 张表、ES `19,962` 条文档与 [sleep_score_rf.pmml](sleep-dashboard-backend/src/main/resources/models/sleep_score_rf.pmml) 均来自同一次 Spark 训练产物。
+   - 真实数据基线：全量平均睡眠得分 **`57.9 分`**、平均时长 **`7h 29m`**、平均效率 **`93.3%`**；随机森林预测模型实测 **`RMSE = 4.6694`、`R² = 0.2300`**，压力负荷（`stress_score`）为核心负相关驱动因子（`r = -0.489`，特征重要性 **`77.97%`**）。
+3. **无前端假逻辑的真实 SQL 人群切片（屏 3）**：
+   - 性别 / 年龄 / BMI 筛选器直连 MySQL `dwd_sleep_detail` 执行参数化 SQL 实时计算 10×10 皮尔逊相关矩阵、温度分桶效率、睡前运动潜伏期及 **2D 温湿度舒适区聚合**；气泡图采用确定性哈希均匀抽样覆盖完整呼吸暂停风险区间。
+4. **Tool Calling + SSE 流式 AI 诊断助手**：
+   - [AiAssistantServiceImpl.java](sleep-dashboard-backend/src/main/java/com/sleepdashboard/ai/service/impl/AiAssistantServiceImpl.java) 注册 3 个真实工具：`get_cohort_sleep_overview`（全量人群/聚类/模型指标，支持 `root` 管理员）、`get_user_sleep_profile`（按 `user_id` 查询个人真实画像）、`predict_sleep_score_pmml`（实时调用 JPMML 推理）。
+   - 支持最多 3 轮 Function Calling 熔断、`POST /api/ai/chat/stream` SSE 流式推送（含工具调用耗时追踪胶囊）及无 `DEEPSEEK_API_KEY` 时的本地真实工具路由降级。
+5. **交互式高危筛查与 ES 联动（屏 5）**：
+   - 支持自定义低分 / 低血氧 / 高呼吸暂停阈值，点击告警记录直达该用户电子睡眠档案，支持一键将阈值下推至 Elasticsearch 全库检索与 UTF-8 CSV 导出。
+6. **生产级安全与前端规范**：
+   - 全业务接口受 JWT `LoginInterceptor` 保护，密码采用 `PBKDF2-HMAC-SHA256` 随机盐哈希（兼容历史 MD5 无感自动升级），敏感配置通过环境变量注入（详见 [.env.example](.env.example)）；前端遵循 [DESIGN.md](DESIGN.md)（Obsidian Minimal 规范，通过三端响应式核查）。
+
+---
+
+## 3. 项目目录结构
+
+```plaintext
+.
+├── docker/
+│   ├── docker-compose.yml           # 3-DataNode HDFS + 2-Worker Spark + Hive + MySQL + ES
+│   ├── hadoop.env                   # Hadoop 集群环境变量
+│   ├── spark/Dockerfile             # 固化 pandas<3 与 pyspark2pmml 依赖的 Spark 镜像
+│   └── spark-conf/                  # Spark 挂载的 core-site.xml / hive-site.xml
+├── spark-apps/
+│   ├── run_pipeline.py              # 8 步一体化 Spark ETL / 数仓 / ML / PMML / ES / MySQL 流水线
+│   ├── mysql-connector-j-8.0.33.jar # MySQL JDBC 驱动
+│   └── sleep_score_rf.pmml          # 最新导出的 PMML 随机森林模型
+├── sleep-dashboard-backend/
+│   ├── src/main/java/com/sleepdashboard/
+│   │   ├── ai/                      # Function Calling + SSE 流式 AI 智能体
+│   │   ├── auth/                    # JWT 鉴权与 PBKDF2 密码安全模块
+│   │   ├── overview/                # 屏 1：总体睡眠健康大屏
+│   │   ├── profile/                 # 屏 2：个人睡眠画像
+│   │   ├── correlation/             # 屏 3：真实 SQL 人群切片与因子关联
+│   │   ├── prediction/              # 屏 4：PMML 毫秒推理与 3D PCA 聚类
+│   │   └── search/                  # 屏 5：Elasticsearch 极速检索与管理员 CRUD
+│   ├── src/main/resources/models/sleep_score_rf.pmml
+│   └── src/test/java/com/sleepdashboard/SecurityAndPmmlUnitTests.java
+├── vue-frontend/                    # Vue 3 + Vite 5 + ECharts 5 / ECharts-GL 前端
+├── .github/workflows/ci.yml         # GitHub Actions CI（Maven JUnit + Vite Build）
+├── .env.example                     # 环境变量配置模板
+├── API_SPEC.md                      # 完整前后端 REST & SSE 接口规范
+├── DESIGN.md                        # Obsidian Minimal 前端设计规范
+├── create_mysql_tables.sql          # MySQL 建表与默认管理员初始化脚本
+├── run_pipeline.ps1                 # 一键提交 Spark 流水线并同步 PMML 模型
+└── start_project.ps1                # Windows 一键启动脚本
+```
+
+---
+
+## 4. 快速启动与复现
+
+环境要求：**Docker Desktop (WSL2)**、**JDK 11**（兼容 Maven `1.8` 目标编译）、**Maven 3.6+**、**Node.js 18+**。
+
+### 步骤一：启动大数据集群并初始化 MySQL
+```bash
+cd docker
+docker compose up -d
+```
+```powershell
+# 返回项目根目录导入建表脚本（默认写入管理员 root / 123456）
+Get-Content -Path "create_mysql_tables.sql" -Raw -Encoding utf8 | docker exec -i mysql mysql -uroot -proot123 sleep_dashboard
+```
+
+### 步骤二：运行 Spark 分布式计算与 PMML 模型训练流水线
+```powershell
+.\run_pipeline.ps1
+```
+> 脚本会自动校验容器内 `pandas<3` 与 `pyspark2pmml` 依赖，附带 `--packages org.jpmml:pmml-sparkml:3.1.12` 提交全流程，并在完成后自动将 `sleep_score_rf.pmml` 同步至后端 `src/main/resources/models/`。
+
+### 步骤三：启动 Spring Boot 后端 (:8888) 与 Vue 3 前端
+```bash
+# 可选：配置环境变量启用在线 DeepSeek Function Calling（不配则自动走本地工具路由）
+# set DEEPSEEK_API_KEY=your_api_key
+cd sleep-dashboard-backend
+mvn spring-boot:run
+```
+```bash
+cd vue-frontend
+npm install
+npm run dev
+```
+- 接口文档：http://localhost:8888/swagger-ui.html （完整规范见 [API_SPEC.md](API_SPEC.md)）
+- 默认管理员账号：`root` / `123456`；普通演示账号：数据集中任意 `user_id`（如 `user_00332`），默认密码 `123456`（首次登录自动注册并升级 PBKDF2 哈希）。
+
+---
+
+## 5. 自动化测试与 CI
+
+```bash
+# 后端安全与真实 PMML 推理单测（3/3 通过）
+cd sleep-dashboard-backend && mvn test
+
+# 前端生产构建验证
+cd vue-frontend && npm run build
+```
+仓库已配置 [.github/workflows/ci.yml](.github/workflows/ci.yml)，自动执行 Spring Boot JUnit 测试与 Vue 生产构建。

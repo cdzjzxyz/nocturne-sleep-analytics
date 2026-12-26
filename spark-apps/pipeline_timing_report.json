@@ -1,0 +1,38 @@
+{
+  "executed_at": "2026-12-25 15:54:17",
+  "total_seconds": 81.6,
+  "steps": [
+    {
+      "step": "STEP 1: 上传 CSV 至 HDFS",
+      "seconds": 0.66
+    },
+    {
+      "step": "STEP 2: 初始化 Hive 四层表结构",
+      "seconds": 7.47
+    },
+    {
+      "step": "STEP 3: ODS -> DWD 真实清洗转换",
+      "seconds": 23.11
+    },
+    {
+      "step": "STEP 4: DWS & ADS 多维指标聚合",
+      "seconds": 12.66
+    },
+    {
+      "step": "STEP 5: 随机森林建模与 PMML 导出",
+      "seconds": 11.78
+    },
+    {
+      "step": "STEP 6: KMeans 聚类与 PCA 3D",
+      "seconds": 10.05
+    },
+    {
+      "step": "STEP 7: mapPartitions 分布式同步 ES",
+      "seconds": 4.2
+    },
+    {
+      "step": "STEP 8: 批量重写同步 MySQL",
+      "seconds": 10.53
+    }
+  ]
+}
