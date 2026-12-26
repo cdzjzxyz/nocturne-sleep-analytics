@@ -11,6 +11,19 @@
 
 ---
 
+## 界面预览
+
+### 1. 总体睡眠健康大屏（真实全量基线 19,962 条）
+![Nocturne 总体睡眠健康大屏](docs/screenshots/nocturne-overview.png)
+
+### 2. PMML 实时评分预测、因子敏感度曲线与 3D PCA 聚类
+![Nocturne 智能预测与 3D PCA 聚类](docs/screenshots/nocturne-prediction.png)
+
+### 3. Tool Calling + SSE 流式 AI 睡眠诊断抽屉
+![Nocturne AI 智能诊断助手](docs/screenshots/nocturne-ai-drawer.png)
+
+---
+
 ## 1. 系统架构与数据流向
 
 ```mermaid
