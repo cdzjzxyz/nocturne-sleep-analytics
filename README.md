@@ -169,6 +169,9 @@ cd vue-frontend && npm run build
 
 # 实时流规则与滚动窗口离线单测（4/4 通过）
 pytest realtime/test_realtime_logic.py -v
+
+# 离线数仓 DAG 编排与 DQ 门禁单测（5/5 通过）
+pytest orchestration/test_orchestration.py -v
 ```
 仓库已配置 [.github/workflows/ci.yml](.github/workflows/ci.yml)，自动执行 Spring Boot JUnit 测试与 Vue 生产构建。
 
@@ -181,3 +184,13 @@ pytest realtime/test_realtime_logic.py -v
 - `realtime/producer.py`：读取 `smartwatch_sleep_dataset.csv` 模拟可穿戴手环 JSON 上报（支持 `--dry-run` 离线验证，实测前 2,000 条命中 299 条高危事件 / `14.95%`）；
 - `realtime/flink_sleep_job.py`：PyFlink Table API / SQL 流作业，配置 `5s` 事件时间 **Watermark** 与 `30s` Checkpoint，双路输出高危告警（`spo2_min_pct < 93` / `apnea_risk_score >= 30` / `sleep_score < 50`）及 **5 分钟滚动窗口**区域指标；
 - `realtime/alert_sink.py` + `realtime/sql/rt_sleep_alert.sql`：基于 MD5 `alert_id` 幂等 Upsert 写入 MySQL `rt_sleep_alert`。
+
+---
+
+## 7. 离线数仓 DAG 任务编排（Airflow 2.9 / DolphinScheduler 3.x）
+
+将 8 步批处理流水线抽象为标准 **T+1 日调度 DAG**（每日 `02:00`，详见 [orchestration/README.md](orchestration/README.md)）：
+- `orchestration/dag_spec.py`：10 节点拓扑唯一真值定义、Kahn 无环校验与 CSV **数据质量门禁**（行数 `>=19,000`、关键字段非空、睡眠分与血氧物理边界校验）；
+- `orchestration/dags/nocturne_dw_daily_dag.py`：**Apache Airflow 2.9** DAG（含失败重试、超时控制、`on_failure_callback` 告警钩子与三路并行分支）；
+- `orchestration/dolphinscheduler/nocturne_dw_workflow.json`：与 Airflow DAG 完全同构的 **DolphinScheduler 3.x** 工作流定义；
+- `docker/docker-compose.airflow.yml`：独立轻量化 Airflow LocalExecutor Compose 配置。

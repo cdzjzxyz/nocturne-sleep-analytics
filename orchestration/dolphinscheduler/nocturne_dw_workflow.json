@@ -1,0 +1,123 @@
+{
+  "processDefinition": {
+    "name": "nocturne_dw_daily",
+    "description": "Nocturne 睡眠数仓 T+1 日调度工作流（DolphinScheduler 3.x 定义，与 Airflow DAG 同构）",
+    "executionType": "SERIAL_DISCARD",
+    "timeout": 90,
+    "globalParams": [
+      { "prop": "bizdate", "direct": "IN", "type": "VARCHAR", "value": "$[yyyy-MM-dd-1]" },
+      { "prop": "spark_master", "direct": "IN", "type": "VARCHAR", "value": "spark://spark-master:7077" }
+    ]
+  },
+  "schedule": {
+    "crontab": "0 0 2 * * ? *",
+    "timezoneId": "Asia/Shanghai",
+    "failureStrategy": "END",
+    "warningType": "FAILURE"
+  },
+  "taskDefinitionList": [
+    {
+      "code": 1001,
+      "name": "hdfs_upload",
+      "taskType": "SHELL",
+      "failRetryTimes": 2,
+      "failRetryInterval": 5,
+      "timeout": 5,
+      "description": "STEP 1: 上传 CSV 至 HDFS 三副本目录"
+    },
+    {
+      "code": 1002,
+      "name": "hive_ddl_init",
+      "taskType": "SHELL",
+      "failRetryTimes": 2,
+      "failRetryInterval": 5,
+      "timeout": 10,
+      "description": "STEP 2: 初始化 Hive 四层表结构"
+    },
+    {
+      "code": 1003,
+      "name": "ods_to_dwd_clean",
+      "taskType": "SHELL",
+      "failRetryTimes": 2,
+      "failRetryInterval": 5,
+      "timeout": 15,
+      "description": "STEP 3: ODS -> DWD 真实清洗转换"
+    },
+    {
+      "code": 1004,
+      "name": "dq_dwd_gate",
+      "taskType": "PYTHON",
+      "failRetryTimes": 1,
+      "failRetryInterval": 5,
+      "timeout": 5,
+      "description": "数据质量门禁：行数>=19000、主键非空、睡眠分与血氧物理边界校验"
+    },
+    {
+      "code": 1005,
+      "name": "dws_ads_agg",
+      "taskType": "SHELL",
+      "failRetryTimes": 2,
+      "failRetryInterval": 5,
+      "timeout": 15,
+      "description": "STEP 4: DWS & ADS 多维指标聚合"
+    },
+    {
+      "code": 1006,
+      "name": "rf_pmml_train",
+      "taskType": "SHELL",
+      "failRetryTimes": 1,
+      "failRetryInterval": 5,
+      "timeout": 20,
+      "description": "STEP 5: 随机森林建模与 PMML 导出"
+    },
+    {
+      "code": 1007,
+      "name": "kmeans_pca_3d",
+      "taskType": "SHELL",
+      "failRetryTimes": 1,
+      "failRetryInterval": 5,
+      "timeout": 15,
+      "description": "STEP 6: KMeans 聚类与 PCA 3D"
+    },
+    {
+      "code": 1008,
+      "name": "es_bulk_sync",
+      "taskType": "SHELL",
+      "failRetryTimes": 2,
+      "failRetryInterval": 5,
+      "timeout": 10,
+      "description": "STEP 7: mapPartitions 分布式同步 ES"
+    },
+    {
+      "code": 1009,
+      "name": "mysql_batch_sync",
+      "taskType": "SHELL",
+      "failRetryTimes": 2,
+      "failRetryInterval": 5,
+      "timeout": 15,
+      "description": "STEP 8: 批量重写同步 MySQL 14 张业务表"
+    },
+    {
+      "code": 1010,
+      "name": "pmml_sync_backend",
+      "taskType": "SHELL",
+      "failRetryTimes": 2,
+      "failRetryInterval": 5,
+      "timeout": 5,
+      "description": "同步 sleep_score_rf.pmml 至 Spring Boot 模型目录"
+    }
+  ],
+  "processTaskRelationList": [
+    { "preTaskCode": 0, "postTaskCode": 1001 },
+    { "preTaskCode": 1001, "postTaskCode": 1002 },
+    { "preTaskCode": 1002, "postTaskCode": 1003 },
+    { "preTaskCode": 1003, "postTaskCode": 1004 },
+    { "preTaskCode": 1004, "postTaskCode": 1005 },
+    { "preTaskCode": 1004, "postTaskCode": 1006 },
+    { "preTaskCode": 1004, "postTaskCode": 1007 },
+    { "preTaskCode": 1005, "postTaskCode": 1008 },
+    { "preTaskCode": 1005, "postTaskCode": 1009 },
+    { "preTaskCode": 1007, "postTaskCode": 1009 },
+    { "preTaskCode": 1006, "postTaskCode": 1010 }
+  ]
+}

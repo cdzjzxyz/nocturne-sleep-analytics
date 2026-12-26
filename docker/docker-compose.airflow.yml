@@ -1,0 +1,28 @@
+# 独立轻量化 Apache Airflow 2.9 调度栈（不干扰离线批处理容器）
+# 启动: docker compose -f docker/docker-compose.airflow.yml up -d
+# Web UI: http://localhost:8088 (默认 airflow / airflow，仅供本地演示)
+
+services:
+  airflow:
+    image: apache/airflow:2.9.3-python3.10
+    container_name: nocturne-airflow
+    restart: unless-stopped
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: sqlite:////opt/airflow/airflow.db
+      AIRFLOW__WEBSERVER__SECRET_KEY: "${AIRFLOW_SECRET_KEY:-nocturne-dev-secret}"
+      NOCTURNE_CSV_PATH: /opt/airflow/data/smartwatch_sleep_dataset.csv
+    ports:
+      - "8088:8080"
+    volumes:
+      - ../orchestration/dags:/opt/airflow/dags:ro
+      - ../orchestration:/opt/airflow/orchestration:ro
+      - ../smartwatch_sleep_dataset.csv:/opt/airflow/data/smartwatch_sleep_dataset.csv:ro
+      - ../spark-apps:/opt/spark-apps
+      - ../sleep-dashboard-backend:/opt/backend
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: >
+      bash -c "airflow db migrate &&
+      airflow users create --username airflow --password airflow --firstname Nocturne --lastname Ops --role Admin --email ops@example.com || true &&
+      airflow webserver -p 8080 & exec airflow scheduler"
