@@ -172,6 +172,9 @@ pytest realtime/test_realtime_logic.py -v
 
 # 离线数仓 DAG 编排与 DQ 门禁单测（5/5 通过）
 pytest orchestration/test_orchestration.py -v
+
+# ClickHouse OLAP 建模与 CSV Schema 对齐单测（5/5 通过）
+pytest olap/test_olap_schema.py -v
 ```
 仓库已配置 [.github/workflows/ci.yml](.github/workflows/ci.yml)，自动执行 Spring Boot JUnit 测试与 Vue 生产构建。
 
@@ -194,3 +197,12 @@ pytest orchestration/test_orchestration.py -v
 - `orchestration/dags/nocturne_dw_daily_dag.py`：**Apache Airflow 2.9** DAG（含失败重试、超时控制、`on_failure_callback` 告警钩子与三路并行分支）；
 - `orchestration/dolphinscheduler/nocturne_dw_workflow.json`：与 Airflow DAG 完全同构的 **DolphinScheduler 3.x** 工作流定义；
 - `docker/docker-compose.airflow.yml`：独立轻量化 Airflow LocalExecutor Compose 配置。
+
+---
+
+## 8. ClickHouse 24.8 OLAP 加速层
+
+新增独立 OLAP 建模与分析查询示例（详见 [olap/README.md](olap/README.md)，端口 `18123/19000` 避开 HDFS `9000`）：
+- `olap/sql/clickhouse_ddl.sql`：`ReplacingMergeTree` 按月分区 + `LowCardinality` 低基数压缩 + `AggregatingMergeTree` 预聚合状态表与物化视图；
+- `olap/sql/olap_queries.sql`：分位数统计（P50/P95）、2D 温湿度热力桶、`*Merge` 物化视图读取与高危筛查 4 条典型查询；
+- `olap/load_csv_to_ch.py`：HTTP `TabSeparated` 批量导入脚本（`--dry-run --limit 2000` 实测校验 30 列 / `298,560` 字节载荷）。

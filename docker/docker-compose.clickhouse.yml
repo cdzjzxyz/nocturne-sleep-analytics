@@ -1,0 +1,22 @@
+# 独立轻量化 ClickHouse 24.8 OLAP 服务（不干扰离线 HDFS 9000 端口）
+# 启动: docker compose -f docker/docker-compose.clickhouse.yml up -d
+# HTTP: http://localhost:18123  |  Native: localhost:19000
+
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    container_name: nocturne-clickhouse
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: sleep_olap
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD:-clickhouse123}"
+    ports:
+      - "18123:8123"
+      - "19000:9000"
+    volumes:
+      - ../olap/sql:/docker-entrypoint-initdb.d:ro
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
