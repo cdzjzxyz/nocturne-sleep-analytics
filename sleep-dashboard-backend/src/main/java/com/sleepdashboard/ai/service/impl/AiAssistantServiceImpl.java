@@ -25,6 +25,10 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import javax.annotation.PostConstruct;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -68,7 +72,7 @@ public class AiAssistantServiceImpl implements AiAssistantService {
     @Autowired(required = false)
     private PredictionService predictionService;
 
-    @Value("${sleep-dashboard.ai.llm-url:https://api.deepseek.com/chat/completions}")
+    @Value("${sleep-dashboard.ai.llm-url:https://api.deepseek.com}")
     private String llmUrl;
 
     @Value("${sleep-dashboard.ai.llm-key:}")
@@ -85,8 +89,67 @@ public class AiAssistantServiceImpl implements AiAssistantService {
 
     private RestTemplate restTemplate;
 
+    public static String normalizeChatCompletionsUrl(String rawUrl) {
+        String trimmed = rawUrl == null ? "" : rawUrl.trim();
+        while (trimmed.endsWith("/")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        if (trimmed.isEmpty()) {
+            return "https://api.deepseek.com/chat/completions";
+        }
+        if (trimmed.endsWith("/chat/completions")) {
+            return trimmed;
+        }
+        return trimmed + "/chat/completions";
+    }
+
+    private void loadDotEnvFallback() {
+        if (llmKey != null && !llmKey.trim().isEmpty()) {
+            return;
+        }
+        List<Path> candidates = Arrays.asList(Paths.get(".env"), Paths.get("..", ".env"));
+        for (Path p : candidates) {
+            if (!Files.isRegularFile(p)) {
+                continue;
+            }
+            try {
+                Map<String, String> env = new HashMap<>();
+                for (String raw : Files.readAllLines(p, StandardCharsets.UTF_8)) {
+                    String line = raw.trim();
+                    if (line.isEmpty() || line.startsWith("#") || !line.contains("=")) {
+                        continue;
+                    }
+                    int idx = line.indexOf('=');
+                    String k = line.substring(0, idx).trim();
+                    String v = line.substring(idx + 1).trim();
+                    if ((v.startsWith("\"") && v.endsWith("\"")) || (v.startsWith("'") && v.endsWith("'"))) {
+                        v = v.substring(1, v.length() - 1);
+                    }
+                    env.put(k, v);
+                }
+                String fileKey = env.getOrDefault("LLM_API_KEY", env.getOrDefault("DEEPSEEK_API_KEY", "")).trim();
+                if (!fileKey.isEmpty() && !fileKey.startsWith("sk-your")) {
+                    this.llmKey = fileKey;
+                }
+                String fileUrl = env.getOrDefault("LLM_BASE_URL", env.getOrDefault("DEEPSEEK_API_URL", "")).trim();
+                if (!fileUrl.isEmpty()) {
+                    this.llmUrl = fileUrl;
+                }
+                String fileModel = env.getOrDefault("LLM_MODEL", env.getOrDefault("DEEPSEEK_MODEL", "")).trim();
+                if (!fileModel.isEmpty()) {
+                    this.modelName = fileModel;
+                }
+            } catch (IOException ignored) {
+                // ignore unreadable .env
+            }
+            break;
+        }
+    }
+
     @PostConstruct
     public void initRestTemplate() {
+        loadDotEnvFallback();
+        this.llmUrl = normalizeChatCompletionsUrl(this.llmUrl);
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(connectTimeoutMs);
         factory.setReadTimeout(readTimeoutMs);
