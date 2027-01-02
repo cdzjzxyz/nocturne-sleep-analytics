@@ -19,6 +19,7 @@ const emit = defineEmits(['click'])
 const chartRef = ref(null)
 let chartInstance = null
 let resizeObserver = null
+let resizeRafId = null
 
 function render() {
   if (!chartInstance || !props.option) return
@@ -36,7 +37,11 @@ onMounted(async () => {
 
   render()
   resizeObserver = new ResizeObserver(() => {
-    chartInstance && chartInstance.resize()
+    if (resizeRafId !== null) cancelAnimationFrame(resizeRafId)
+    resizeRafId = requestAnimationFrame(() => {
+      resizeRafId = null
+      chartInstance && chartInstance.resize()
+    })
   })
   resizeObserver.observe(chartRef.value)
 })
@@ -45,6 +50,10 @@ onMounted(async () => {
 watch(() => props.option, render, { deep: true })
 
 onBeforeUnmount(() => {
+  if (resizeRafId !== null) {
+    cancelAnimationFrame(resizeRafId)
+    resizeRafId = null
+  }
   resizeObserver && resizeObserver.disconnect()
   chartInstance && chartInstance.dispose()
   chartInstance = null
