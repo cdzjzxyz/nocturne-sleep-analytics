@@ -29,7 +29,7 @@ flowchart LR
 | `dag_spec.py` | 唯一真值 DAG 拓扑定义、Kahn 拓扑排序无环校验与 CSV 数据质量门禁函数 |
 | `dags/nocturne_dw_daily_dag.py` | Apache Airflow 2.9 DAG（`schedule="0 2 * * *"`） |
 | `dolphinscheduler/nocturne_dw_workflow.json` | DolphinScheduler 3.x 工作流 JSON（cron `0 0 2 * * ? *`） |
-| `../docker/docker-compose.airflow.yml` | 独立轻量化 Airflow LocalExecutor Compose 配置 |
+| `../docker/docker-compose.airflow.yml` | 独立轻量化 Airflow 2.10（`SequentialExecutor` + SQLite）Compose 配置 |
 | `test_orchestration.py` | 离线单元测试（拓扑无环、语法编译、DS 同构性、耗时报告对齐、真实 CSV DQ 校验） |
 
 ## 3. 离线验证与本地启动
@@ -38,7 +38,7 @@ flowchart LR
 # 离线单测（无需启动 Airflow / Docker）
 pytest orchestration/test_orchestration.py -v
 
-# 可选：启动独立 Airflow 2.9 Web UI（http://localhost:8088，默认 airflow / airflow）
+# 可选：启动独立 Airflow 2.10 Web UI（http://localhost:18080，默认 airflow / airflow）
 docker compose -f docker/docker-compose.airflow.yml up -d
 ```
 

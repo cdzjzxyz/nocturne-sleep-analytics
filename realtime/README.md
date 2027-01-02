@@ -34,7 +34,7 @@ flowchart LR
 2. **Flink 1.19 SQL 原生 CEP / Lookup Join / 2PC + Python 参考算子对齐**：
    - **`flink_sleep_job.py`（Flink SQL 层）**：
      - **`dim_user_profile` JDBC Temporal Lookup Join**：`FOR SYSTEM_TIME AS OF ods.proc_time`，开启 `'lookup.cache' = 'PARTIAL'`（`max-rows=10000`、`expire-after-write=10 min`、`max-retries=3`）实时补全 `baseline_risk_tier`；
-     - **`MATCH_RECOGNIZE` CEP**：`PATTERN (HIGH{2,}) WITHIN INTERVAL '10' MINUTE` 检测连续高危事件并输出 `CRITICAL_CEP` 至 `sleep_cep_alerts`；
+     - **`MATCH_RECOGNIZE` CEP**：`PATTERN (HIGH{2}) WITHIN INTERVAL '10' MINUTE` 检测连续高危事件并输出 `CRITICAL_CEP` 至 `sleep_cep_alerts`（已于真实 Flink 1.19.3 + Kafka KRaft 集群实测端到端通过）；
      - **端到端 Exactly-Once / 2PC 配置**：Kafka Source `isolation.level=read_committed`，DWD / ADS / CEP Sink 配置 `sink.delivery-guarantee=exactly-once` + `sink.transactional-id-prefix`，并补充 `min-pause=10s`、`timeout=120s`、`RETAIN_ON_CANCELLATION` Checkpoint 调优。
    - **`core.py`（Python 参考流算子层）**：`UserDimensionLookupCache`（LRU 缓存命中率 **`97.9%`**）、`CepAlertTracker`（10m ≥2 次升级 `CRITICAL_CEP`）、`AlertSuppressor`（`900s` 冷却抑制，`13,950` 候选 → `8,181` 升级 / `5,792` 抑制 / `8,158` 推送）与 `dlq_reason_counts`（`spo2_out_of_bounds: 2,055`、`late_behind_watermark: 1,561`），明细落盘 **`sleep_rt.rt_dwd_sleep_cep_alerts`**。
 3. **监控接口与前端视图**：
@@ -72,7 +72,7 @@ python realtime/benchmark_rt_dw.py --scale 5 --save-report
 ### 2. 一键启动实时数仓栈（Kafka KRaft + Flink 1.19 + ClickHouse 24.8）
 ```bash
 docker compose -f docker/docker-compose.realtime.yml up -d
-# Flink Web UI:      http://localhost:8081
+# Flink Web UI:      http://localhost:18081 (避开 Spark Worker 8081)
 # ClickHouse HTTP:   http://localhost:18123 (自动执行 realtime/sql/clickhouse_realtime_dw.sql)
 # Kafka Host:        localhost:9092 (容器内: kafka:29092)
 ```

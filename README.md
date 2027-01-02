@@ -228,7 +228,7 @@ pytest hbase/test_hbase_design.py -v
 - `orchestration/dag_spec.py`：10 节点拓扑唯一真值定义、Kahn 无环校验与 CSV **数据质量门禁**（行数 `>=19,000`、关键字段非空、睡眠分与血氧物理边界校验）；
 - `orchestration/dags/nocturne_dw_daily_dag.py`：**Apache Airflow 2.9** DAG（含失败重试、超时控制、`on_failure_callback` 告警钩子与三路并行分支）；
 - `orchestration/dolphinscheduler/nocturne_dw_workflow.json`：与 Airflow DAG 完全同构的 **DolphinScheduler 3.x** 工作流定义；
-- `docker/docker-compose.airflow.yml`：独立轻量化 Airflow LocalExecutor Compose 配置。
+- `docker/docker-compose.airflow.yml`：独立轻量化 **Airflow 2.10**（`SequentialExecutor` + SQLite，Web UI `http://localhost:18080`）Compose 配置，已实测加载 `nocturne_dw_daily` 全部 10 节点（0 import error）且 `dq_dwd_gate` 实跑 `SUCCESS`。
 
 ---
 
