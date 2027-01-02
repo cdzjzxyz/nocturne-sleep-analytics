@@ -121,7 +121,7 @@
     </section>
 
     <!-- 底部明细表：DWS 5 分钟滚动窗口 -->
-    <PanelCard title="5 分钟滚动窗口明细 (dws_sample_windows)" :sub="`共 ${filteredWindows.length} 条样本窗口`">
+    <PanelCard title="5 分钟滚动窗口明细" :sub="`共 ${filteredWindows.length} 条样本窗口`">
       <div class="table-toolbar">
         <select v-model="selectedRegion" class="region-select" aria-label="按区域筛选">
           <option value="">全部区域</option>
@@ -223,7 +223,7 @@ const PAGE_SIZE = 10
 
 const DLQ_LABEL_MAP = {
   spo2_out_of_bounds: '血氧越界脏数据',
-  late_behind_watermark: '超 Watermark 迟到',
+  late_behind_watermark: '超 Watermark\n迟到',
   missing_user_id: '缺失用户 ID',
   sleep_score_out_of_bounds: '睡眠分越界'
 }
@@ -275,7 +275,7 @@ const cepFunnelOption = computed(() => {
   return {
     tooltip: baseTooltip({ trigger: 'axis', axisPointer: { type: 'shadow' } }),
     grid: baseGrid({ left: 16, right: 54, top: 18, bottom: 16 }),
-    xAxis: valueAxis({ splitNumber: 4 }),
+    xAxis: valueAxis({ splitNumber: 3 }),
     yAxis: categoryAxis({ data: rows.map(r => r.name), axisLabel: { color: '#d4d4d8', fontSize: 12, margin: 12 } }),
     series: [{
       type: 'bar',
@@ -298,10 +298,10 @@ const cepFunnelOption = computed(() => {
 
 const dlqChartOption = computed(() => ({
   tooltip: baseTooltip({ trigger: 'axis', axisPointer: { type: 'shadow' } }),
-  grid: baseGrid({ left: 16, right: 20, top: 24, bottom: 24 }),
+  grid: baseGrid({ left: 16, right: 20, top: 28, bottom: 26 }),
   xAxis: categoryAxis({
     data: dlqEntries.value.map(d => d.label),
-    axisLabel: { color: '#a1a1aa', fontSize: 11.5, margin: 12 }
+    axisLabel: { color: '#a1a1aa', fontSize: 10.5, margin: 10, interval: 0, lineHeight: 14 }
   }),
   yAxis: valueAxis({ splitNumber: 4 }),
   series: [{
@@ -353,38 +353,47 @@ const aggregatedGroups = computed(() => {
   }))
 })
 
-const dwsAggOption = computed(() => ({
-  tooltip: baseTooltip({ trigger: 'axis' }),
-  legend: baseLegend(),
-  grid: baseGrid({ left: 12, right: 12, top: 34, bottom: 20 }),
-  xAxis: categoryAxis({
-    data: aggregatedGroups.value.map(g => g.key),
-    axisLabel: { color: '#a1a1aa', fontSize: 11, margin: 10, interval: 0 }
-  }),
-  yAxis: [
-    valueAxis({ name: '分', min: 55, max: 60, nameTextStyle: { color: '#71717a', fontSize: 10 } }),
-    valueAxis({ name: '%', min: 0, max: 25, splitLine: { show: false }, nameTextStyle: { color: '#71717a', fontSize: 10 } })
-  ],
-  series: [
-    {
-      name: '平均睡眠分',
-      type: 'bar',
-      barMaxWidth: 26,
-      itemStyle: { color: '#60a5fa', borderRadius: [4, 4, 0, 0] },
-      data: aggregatedGroups.value.map(g => g.avgScore)
-    },
-    {
-      name: '高危率 (%)',
-      type: 'line',
-      yAxisIndex: 1,
-      smooth: true,
-      symbolSize: 6,
-      itemStyle: { color: '#f87171' },
-      lineStyle: { width: 2, color: '#f87171' },
-      data: aggregatedGroups.value.map(g => g.highRiskRate)
-    }
-  ]
-}))
+const dwsAggOption = computed(() => {
+  const isDevice = aggDim.value === 'device_model'
+  return {
+    tooltip: baseTooltip({ trigger: 'axis' }),
+    legend: baseLegend({ top: 0, left: 'center', right: 'auto' }),
+    grid: baseGrid({ left: isDevice ? 26 : 12, right: 12, top: 44, bottom: isDevice ? 42 : 22 }),
+    xAxis: categoryAxis({
+      data: aggregatedGroups.value.map(g => g.key),
+      axisLabel: {
+        color: '#a1a1aa',
+        fontSize: isDevice ? 10 : 11,
+        margin: 10,
+        interval: 0,
+        rotate: isDevice ? 22 : 0
+      }
+    }),
+    yAxis: [
+      valueAxis({ name: '分', min: 55, max: 60, nameGap: 10, nameTextStyle: { color: '#71717a', fontSize: 10 } }),
+      valueAxis({ name: '%', min: 0, max: 25, nameGap: 10, splitLine: { show: false }, nameTextStyle: { color: '#71717a', fontSize: 10 } })
+    ],
+    series: [
+      {
+        name: '平均睡眠分',
+        type: 'bar',
+        barMaxWidth: 26,
+        itemStyle: { color: '#60a5fa', borderRadius: [4, 4, 0, 0] },
+        data: aggregatedGroups.value.map(g => g.avgScore)
+      },
+      {
+        name: '高危率 (%)',
+        type: 'line',
+        yAxisIndex: 1,
+        smooth: true,
+        symbolSize: 6,
+        itemStyle: { color: '#f87171' },
+        lineStyle: { width: 2, color: '#f87171' },
+        data: aggregatedGroups.value.map(g => g.highRiskRate)
+      }
+    ]
+  }
+})
 
 const filteredWindows = computed(() =>
   sampleWindows.value.filter(r =>
