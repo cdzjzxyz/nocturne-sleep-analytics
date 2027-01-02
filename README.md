@@ -54,7 +54,7 @@ graph TD
     end
 
     subgraph FrontendApp [Obsidian Minimal 前端工作台 · Vue 3]
-        Vue["Vue 3 + Vite 5 + ECharts 5 / ECharts-GL<br/>5 大业务看板 + 420px AI 诊断抽屉"]
+        Vue["Vue 3 + Vite 5 + ECharts 5 / ECharts-GL<br/>6 大业务看板 + 420px AI 诊断抽屉"]
     end
 
     CSV -->|1. 上传 HDFS| HDFS
@@ -172,13 +172,13 @@ npm run dev
 ## 5. 自动化测试与 CI
 
 ```bash
-# 后端安全、PMML 推理与真 SSE 流式聚合单测（5/5 通过）
+# 后端安全、PMML 推理、真 SSE 流式与实时监控快照单测（6/6 通过）
 cd sleep-dashboard-backend && mvn test
 
 # 前端生产构建验证
 cd vue-frontend && npm run build
 
-# 实时数仓规则、DQ 分流、Watermark 迟到侧输出与 ClickHouse 攒批单测（9/9 通过）
+# 实时数仓规则、DQ 分流、Watermark 迟到、CEP/抑制/Lookup Join 与 ClickHouse 攒批单测（10/10 通过）
 pytest realtime/test_realtime_logic.py -v
 
 # 10 万级事件流实时数仓压测基准（含重复/脏数据/迟到事件注入）
@@ -193,7 +193,7 @@ pytest olap/test_olap_schema.py -v
 # HBase RowKey 加盐与 8 预分区均衡性单测（4/4 通过）
 pytest hbase/test_hbase_design.py -v
 ```
-仓库已配置 [.github/workflows/ci.yml](.github/workflows/ci.yml)，自动执行 Spring Boot JUnit 测试、23 项大数据 Python 单元测试与 Vue 生产构建。
+仓库已配置 [.github/workflows/ci.yml](.github/workflows/ci.yml)，自动执行 Spring Boot JUnit 测试、24 项大数据 Python 单元测试与 Vue 生产构建。
 
 ---
 
@@ -202,9 +202,14 @@ pytest hbase/test_hbase_design.py -v
 升级为完整分层**实时数仓（ODS → DWD → DWS → ADS + DLQ）**（独立启停不干扰离线栈，详见 [realtime/README.md](realtime/README.md)）：
 - `docker/docker-compose.realtime.yml`：编排 **Kafka 3.8 KRaft**（自动初始化 `sleep_events` / `dwd_sleep_detail` / `dwd_sleep_dlq` / `dws_sleep_region_5m` / `sleep_alerts` 3 分区 Topic）+ **Flink 1.19** + **ClickHouse 24.8**（自动加载 `realtime/sql/clickhouse_realtime_dw.sql`）；
 - `realtime/flink_sleep_job.py`：PyFlink Table API / SQL 多路实时数仓作业，开启 `30s EXACTLY_ONCE` Checkpoint、`5s` Event-Time **Watermark**、`source.idle-timeout=30s`（防空闲分区阻塞 Watermark）与 `state.ttl=1h`；DWD 层完成物理边界校验并分流脏数据至 `dwd_sleep_dlq`，DWS 层输出 5 分钟滚动窗口 `(region × device_model)` 聚合（含去重 UV 与高危率），ADS 层输出分级高危告警；
-- `realtime/clickhouse_sink.py` + `realtime/sql/clickhouse_realtime_dw.sql`：按 `batch_size=500 / 2s` 微批 `JSONEachRow` 写入 ClickHouse `sleep_rt.rt_dwd_sleep_detail`（`ReplacingMergeTree + 90D TTL`）、`rt_dws_sleep_region_5m` 与 `rt_dwd_sleep_dlq`，并由物化视图 `mv_rt_dwd_to_ads` 自动增量物化小时级实时看板表 `rt_ads_region_realtime_kpi`（`AggregatingMergeTree`）；
+- `realtime/clickhouse_sink.py` + `realtime/sql/clickhouse_realtime_dw.sql`：按 `batch_size=500 / 2s` 微批 `JSONEachRow` 写入 ClickHouse `sleep_rt.rt_dwd_sleep_detail`（`ReplacingMergeTree + 90D TTL`）、`rt_dwd_sleep_cep_alerts`（CEP 重症升级明细）、`rt_dws_sleep_region_5m` 与 `rt_dwd_sleep_dlq`，并由物化视图 `mv_rt_dwd_to_ads` 自动增量物化小时级实时看板表 `rt_ads_region_realtime_kpi`（`AggregatingMergeTree`）；
+- `realtime/core.py`（CEP / 告警防风暴 / Lookup Join）：
+  - **`UserDimensionLookupCache`**：有界 LRU 维表缓存（Lookup Join），缓存命中率实测 **`97.9%`**（`93,169` hits / `2,000` misses）；
+  - **`CepAlertTracker`**：10 分钟滑动窗内连续 `>= 2` 次高危事件自动升级为 `CRITICAL_CEP`；
+  - **`AlertSuppressor`**：`900s` 冷却防风暴抑制，从 `13,950` 条单点候选收敛出 `8,181` 条 CEP 升级与 `5,792` 条静默抑制，最终写入 ADS 高危告警 **`8,158`** 条；
+- `sleep-dashboard-backend/.../RealtimeController.java` + `vue-frontend/src/views/Screen6Realtime.vue`：新增 **`GET /api/realtime/overview`** 接口（200ms ClickHouse 存活探活）与 **实时监控** 看板（`/screen6`），可视化 KPI 带、CEP 收敛漏斗、DLQ 死信原因分布、DWS 5 分钟滚动窗口聚合对比与分页明细；
 - `realtime/alert_sink.py` + `realtime/sql/rt_sleep_alert.sql`：高危告警按 MD5 `alert_id` 幂等 Upsert 写 MySQL `rt_sleep_alert`；
-- `realtime/benchmark_rt_dw.py`：10 万级事件流压测基准（实测注入 `102,875` 条事件：状态去重 `4,090` 条、DLQ 拦截脏数据 `2,055` 条 + 超 Watermark 迟到 `1,561` 条、产出 `150` 个 5 分钟 DWS 窗口，ClickHouse 攒批将 9.5 万+ 写入合并为 `192` 次 HTTP 批写，报告见 [realtime/benchmark_report.json](realtime/benchmark_report.json)）。
+- `realtime/benchmark_rt_dw.py`：**口径说明**——该脚本明确标注为 **`engine: python_reference_pipeline`**（单机 Python 参考流算子压测，镜像 Flink 1.19 Watermark/CEP/Lookup Join 语义，**不等于** Kafka+Flink 分布式集群真实吞吐）。实测注入 `102,875` 条事件：状态去重 `4,090` 条、DLQ 拦截脏数据 `2,055` 条（`spo2_out_of_bounds`）+ 超 Watermark 迟到 `1,561` 条（`late_behind_watermark`）、产出 `150` 个 5 分钟 DWS 窗口，ClickHouse 攒批将 9.5 万+ 写入合并为 `192` 次 HTTP 批写（`42.14 MB`），报告见 [realtime/benchmark_report.json](realtime/benchmark_report.json)。
 
 ---
 

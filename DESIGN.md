@@ -21,7 +21,7 @@
 - **字体栈**：`'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif`，时钟、评分、RMSE/R² 与表格数字统一使用 `'JetBrains Mono', Consolas, monospace` + `font-variant-numeric: tabular-nums`。
 - **最多 2 个常驻主栏**：`212px` 可折叠左侧导航轨 + `minmax(0, 1fr)` 主工作区；`AI 睡眠助手` 收口为顶栏一键呼出的 `420px` 右侧滑出抽屉（取消右下角遮挡图表的旋转悬浮球）。
 - **单层滚动与细滚动条**：锁定 `html, body { height: 100%; overflow: hidden }` 与 `100dvh` 壳层，全局 `scrollbar-width: thin` 细滚动条；所有 Grid/Flex 子项显式设置 `min-width: 0`。
-- **响应式断点**：`>= 1280px` 完整双栏 / `<= 767px` 自动切换为底部 5 标签导航栏，零整页横向溢出。
+- **响应式断点**：`>= 1280px` 完整双栏 / `<= 767px` 自动切换为底部 6 标签导航栏，零整页横向溢出。
 
 ## 4. 负面清单
 - ❌ 严禁背景动态光球、深海蓝毛玻璃（`rgba(35,40,68,...)`）与悬停 3D 跳动卡片。

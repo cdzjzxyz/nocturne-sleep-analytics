@@ -108,3 +108,25 @@ ENGINE = MergeTree()
 PARTITION BY toYYYYMMDD(ingested_at)
 ORDER BY (reject_reason, ingested_at)
 TTL ingested_at + INTERVAL 30 DAY;
+
+-- 5. CEP 连续异常升级与静默收敛告警表（承接 Flink CEP 10 分钟窗 + 15 分钟静默去重产出）
+CREATE TABLE IF NOT EXISTS sleep_rt.rt_dwd_sleep_cep_alerts
+(
+    event_id            String,
+    user_id             String,
+    region              LowCardinality(String),
+    device_model        LowCardinality(String),
+    alert_level         LowCardinality(String),
+    baseline_risk_tier  LowCardinality(String),
+    cep_escalated       UInt8,
+    cep_seq_hits        UInt16,
+    sleep_score         UInt8,
+    spo2_min_pct        Float32,
+    apnea_risk_score    UInt8,
+    event_time          DateTime,
+    ingested_at         DateTime DEFAULT now()
+)
+ENGINE = ReplacingMergeTree(ingested_at)
+PARTITION BY toYYYYMMDD(event_time)
+ORDER BY (alert_level, user_id, event_time, event_id)
+TTL event_time + INTERVAL 90 DAY;

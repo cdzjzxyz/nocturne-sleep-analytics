@@ -9,12 +9,15 @@ import com.sleepdashboard.config.PmmlConfig;
 import com.sleepdashboard.prediction.dto.PredictRequest;
 import com.sleepdashboard.prediction.dto.PredictResponse;
 import com.sleepdashboard.prediction.service.PredictionService;
+import com.sleepdashboard.realtime.controller.RealtimeController;
 import org.jpmml.evaluator.Evaluator;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.BufferedReader;
 import java.io.StringReader;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -120,6 +123,23 @@ class SecurityAndPmmlUnitTests {
         assertEquals("### 睡眠诊断\n", streamedTokens.get(0));
         assertEquals("| 指标 | 数值 |\n", streamedTokens.get(1));
         assertEquals("### 睡眠诊断\n| 指标 | 数值 |\n", contentRound.content);
+    }
+
+    @Test
+    void testRealtimeOverviewLoadsSnapshotAndHonestEngineLabel() {
+        Path reportPath = Paths.get("../realtime/benchmark_report.json");
+        Map<String, Object> overview = RealtimeController.loadOverview(reportPath, "http://127.0.0.1:1/ping");
+        assertEquals(Boolean.TRUE, overview.get("report_loaded"));
+        assertEquals(Boolean.FALSE, overview.get("clickhouse_connected"));
+        assertEquals("python_reference_pipeline", overview.get("engine"));
+        assertTrue(((Number) overview.get("total_events_in")).longValue() > 0);
+        assertTrue(((Number) overview.get("cep_critical_alerts")).longValue() > 0);
+        assertTrue(((Number) overview.get("lookup_cache_hit_rate_pct")).doubleValue() > 0.0);
+
+        Map<String, Object> fallback = RealtimeController.loadOverview(Paths.get("nonexistent_report.json"), "http://127.0.0.1:1/ping");
+        assertEquals(Boolean.FALSE, fallback.get("report_loaded"));
+        assertEquals("python_reference_pipeline", fallback.get("engine"));
+        assertEquals(0, fallback.get("total_events_in"));
     }
 
     private PredictRequest buildRequest(double stressScore) {
