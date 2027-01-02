@@ -115,7 +115,7 @@ graph TD
 ├── vue-frontend/                    # Vue 3 + Vite 5 + ECharts 5 / ECharts-GL 前端
 ├── docs/examples/                   # 示例数据载荷（sample_import_data.json）
 ├── scripts/start_project.bat        # Windows 快捷启动入口
-├── .github/workflows/ci.yml         # GitHub Actions CI（JUnit + 18 项 Python 大数据单测 + Vite Build）
+├── .github/workflows/ci.yml         # GitHub Actions CI（JUnit + 23 项 Python 大数据单测 + Vite Build）
 ├── .env.example                     # 环境变量配置模板
 ├── API_SPEC.md                      # 完整前后端 REST & SSE 接口规范
 ├── DESIGN.md                        # Obsidian Minimal 前端设计规范
@@ -172,8 +172,11 @@ cd sleep-dashboard-backend && mvn test
 # 前端生产构建验证
 cd vue-frontend && npm run build
 
-# 实时流规则与滚动窗口离线单测（4/4 通过）
+# 实时数仓规则、DQ 分流、Watermark 迟到侧输出与 ClickHouse 攒批单测（9/9 通过）
 pytest realtime/test_realtime_logic.py -v
+
+# 10 万级事件流实时数仓压测基准（含重复/脏数据/迟到事件注入）
+python realtime/benchmark_rt_dw.py --scale 5 --save-report
 
 # 离线数仓 DAG 编排与 DQ 门禁单测（5/5 通过）
 pytest orchestration/test_orchestration.py -v
@@ -184,17 +187,18 @@ pytest olap/test_olap_schema.py -v
 # HBase RowKey 加盐与 8 预分区均衡性单测（4/4 通过）
 pytest hbase/test_hbase_design.py -v
 ```
-仓库已配置 [.github/workflows/ci.yml](.github/workflows/ci.yml)，自动执行 Spring Boot JUnit 测试、18 项大数据 Python 单元测试与 Vue 生产构建。
+仓库已配置 [.github/workflows/ci.yml](.github/workflows/ci.yml)，自动执行 Spring Boot JUnit 测试、23 项大数据 Python 单元测试与 Vue 生产构建。
 
 ---
 
-## 6. 实时流监控扩展（Kafka KRaft + Apache Flink 1.19）
+## 6. 实时数仓架构（Kafka 3.8 KRaft + Apache Flink 1.19 + ClickHouse 24.8）
 
-新增独立轻量化实时告警链路（不干扰离线批处理栈，详见 [realtime/README.md](realtime/README.md)）：
-- `docker/docker-compose.realtime.yml`：无 ZooKeeper 的 **Kafka 3.8 KRaft** + **Flink 1.19**（含 `sleep_events` / `sleep_alerts` / `sleep_region_metrics` 3 分区 Topic 自动初始化）；
-- `realtime/producer.py`：读取 `data/smartwatch_sleep_dataset.csv` 模拟可穿戴手环 JSON 上报（支持 `--dry-run` 离线验证，实测前 2,000 条命中 299 条高危事件 / `14.95%`）；
-- `realtime/flink_sleep_job.py`：PyFlink Table API / SQL 流作业，配置 `5s` 事件时间 **Watermark** 与 `30s` Checkpoint，双路输出高危告警（`spo2_min_pct < 93` / `apnea_risk_score >= 30` / `sleep_score < 50`）及 **5 分钟滚动窗口**区域指标；
-- `realtime/alert_sink.py` + `realtime/sql/rt_sleep_alert.sql`：基于 MD5 `alert_id` 幂等 Upsert 写入 MySQL `rt_sleep_alert`。
+升级为完整分层**实时数仓（ODS → DWD → DWS → ADS + DLQ）**（独立启停不干扰离线栈，详见 [realtime/README.md](realtime/README.md)）：
+- `docker/docker-compose.realtime.yml`：编排 **Kafka 3.8 KRaft**（自动初始化 `sleep_events` / `dwd_sleep_detail` / `dwd_sleep_dlq` / `dws_sleep_region_5m` / `sleep_alerts` 3 分区 Topic）+ **Flink 1.19** + **ClickHouse 24.8**（自动加载 `realtime/sql/clickhouse_realtime_dw.sql`）；
+- `realtime/flink_sleep_job.py`：PyFlink Table API / SQL 多路实时数仓作业，开启 `30s EXACTLY_ONCE` Checkpoint、`5s` Event-Time **Watermark**、`source.idle-timeout=30s`（防空闲分区阻塞 Watermark）与 `state.ttl=1h`；DWD 层完成物理边界校验并分流脏数据至 `dwd_sleep_dlq`，DWS 层输出 5 分钟滚动窗口 `(region × device_model)` 聚合（含去重 UV 与高危率），ADS 层输出分级高危告警；
+- `realtime/clickhouse_sink.py` + `realtime/sql/clickhouse_realtime_dw.sql`：按 `batch_size=500 / 2s` 微批 `JSONEachRow` 写入 ClickHouse `sleep_rt.rt_dwd_sleep_detail`（`ReplacingMergeTree + 90D TTL`）、`rt_dws_sleep_region_5m` 与 `rt_dwd_sleep_dlq`，并由物化视图 `mv_rt_dwd_to_ads` 自动增量物化小时级实时看板表 `rt_ads_region_realtime_kpi`（`AggregatingMergeTree`）；
+- `realtime/alert_sink.py` + `realtime/sql/rt_sleep_alert.sql`：高危告警按 MD5 `alert_id` 幂等 Upsert 写 MySQL `rt_sleep_alert`；
+- `realtime/benchmark_rt_dw.py`：10 万级事件流压测基准（实测注入 `102,875` 条事件：状态去重 `4,090` 条、DLQ 拦截脏数据 `2,055` 条 + 超 Watermark 迟到 `1,561` 条、产出 `150` 个 5 分钟 DWS 窗口，ClickHouse 攒批将 9.5 万+ 写入合并为 `192` 次 HTTP 批写，报告见 [realtime/benchmark_report.json](realtime/benchmark_report.json)）。
 
 ---
 

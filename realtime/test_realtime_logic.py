@@ -5,7 +5,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from core import aggregate_tumbling_window, classify_sleep_alert, map_timezone_to_region, row_to_event
+from core import (
+    aggregate_tumbling_window,
+    classify_sleep_alert,
+    map_timezone_to_region,
+    process_realtime_dw_stream,
+    row_to_event,
+    validate_and_clean_dwd,
+)
+from clickhouse_sink import MicroBatchClickHouseBuffer
+from flink_sleep_job import build_realtime_dw_sql
 
 
 def _sample_row(**overrides):
@@ -81,3 +90,79 @@ def test_five_minute_tumbling_window():
     assert w2["window_start"] == "2025-10-01 10:05:00"
     assert w2["event_count"] == 1
     assert w2["high_risk_count"] == 0
+
+
+def test_dwd_validation_routes_dirty_events_to_dlq():
+    ok_ev = row_to_event(_sample_row(), "2025-10-01 10:01:00")
+    cleaned, err = validate_and_clean_dwd(ok_ev)
+    assert err is None and cleaned is not None and cleaned["is_high_risk"] == 0
+
+    bad_spo2 = dict(ok_ev, spo2_min_pct=45.0)
+    cleaned2, err2 = validate_and_clean_dwd(bad_spo2)
+    assert cleaned2 is None and err2 is not None and "spo2_out_of_bounds" in err2
+
+    bad_score = dict(ok_ev, sleep_score=150)
+    cleaned3, err3 = validate_and_clean_dwd(bad_score)
+    assert cleaned3 is None and err3 is not None and "sleep_score_out_of_bounds" in err3
+
+
+def test_watermark_dedup_and_late_event_side_output():
+    e1 = row_to_event(_sample_row(user_id="u1", sleep_score="60"), "2025-10-01 10:01:00")
+    e1_dup = dict(e1)  # exact retry duplicate -> must be dropped
+    e2_advance = row_to_event(_sample_row(user_id="u2", sleep_score="45", spo2_min_pct="91.0"), "2025-10-01 10:06:00")
+    e3_late = row_to_event(_sample_row(user_id="u3", sleep_score="70"), "2025-10-01 10:02:00")  # window 10:00-10:05 already closed!
+    e4_dirty = dict(row_to_event(_sample_row(user_id="u4"), "2025-10-01 10:06:10"), heart_rate_mean_bpm=10.0)
+
+    res = process_realtime_dw_stream([e1, e1_dup, e2_advance, e3_late, e4_dirty], window_minutes=5, max_out_of_order_sec=5)
+    assert res["total_in"] == 5
+    assert res["duplicate_dropped"] == 1
+    assert res["dlq_dirty_count"] == 1
+    assert res["dlq_late_count"] == 1
+    assert res["dwd_valid_count"] == 2
+    assert res["alert_count"] == 1
+    assert res["dws_window_count"] == 2
+
+
+def test_flink_realtime_dw_sql_contains_layers_and_tuning():
+    bundle = build_realtime_dw_sql("kafka:29092")
+    all_sql = "\n".join(bundle["ddls"] + bundle["dmls"])
+    for token in [
+        "ods_sleep_events",
+        "dwd_sleep_detail",
+        "dwd_sleep_dlq",
+        "dws_sleep_region_5m",
+        "sleep_alerts",
+        "WATERMARK FOR event_time AS event_time - INTERVAL '5' SECOND",
+        "TUMBLE(TABLE v_dwd_valid_sleep, DESCRIPTOR(event_time), INTERVAL '5' MINUTES)",
+        "COUNT(DISTINCT user_id) AS unique_users",
+    ]:
+        assert token in all_sql, f"Missing expected Flink RT-DW SQL token: {token}"
+
+
+def test_clickhouse_realtime_dw_ddl_best_practices():
+    ddl_path = Path(__file__).resolve().parent / "sql" / "clickhouse_realtime_dw.sql"
+    ddl = ddl_path.read_text(encoding="utf-8")
+    for token in [
+        "sleep_rt.rt_dwd_sleep_detail",
+        "sleep_rt.rt_dws_sleep_region_5m",
+        "sleep_rt.rt_ads_region_realtime_kpi",
+        "sleep_rt.mv_rt_dwd_to_ads",
+        "sleep_rt.rt_dwd_sleep_dlq",
+        "ReplacingMergeTree(ingested_at)",
+        "AggregatingMergeTree()",
+        "TTL event_time + INTERVAL 90 DAY",
+    ]:
+        assert token in ddl, f"Missing ClickHouse RT-DW DDL token: {token}"
+
+
+def test_clickhouse_sink_batching_avoids_too_many_parts():
+    buf = MicroBatchClickHouseBuffer(batch_size=3, flush_interval_sec=5.0)
+    assert buf.add("sleep_rt.rt_dwd_sleep_detail", {"id": 1}, now=0.0) is None
+    assert buf.add("sleep_rt.rt_dwd_sleep_detail", {"id": 2}, now=1.0) is None
+    flushed = buf.add("sleep_rt.rt_dwd_sleep_detail", {"id": 3}, now=2.0)
+    assert flushed is not None
+    tbl, payload, count = flushed
+    assert tbl == "sleep_rt.rt_dwd_sleep_detail"
+    assert count == 3
+    assert len(payload.decode("utf-8").strip().splitlines()) == 3
+

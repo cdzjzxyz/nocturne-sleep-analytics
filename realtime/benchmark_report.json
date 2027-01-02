@@ -1,0 +1,17 @@
+{
+  "scale_factor": 5,
+  "stream_build_seconds": 0.844,
+  "total_events_in": 102875,
+  "dwd_valid_events": 95169,
+  "duplicate_events_dropped": 4090,
+  "dlq_dirty_intercepted": 2055,
+  "dlq_late_intercepted": 1561,
+  "dws_5min_windows_emitted": 150,
+  "ads_high_risk_alerts": 13950,
+  "processing_seconds": 1.528,
+  "throughput_events_per_sec": 67334.3,
+  "avg_per_event_latency_ms": 0.0149,
+  "clickhouse_batch_size": 500,
+  "clickhouse_http_batches": 192,
+  "clickhouse_payload_mb": 34.24
+}
