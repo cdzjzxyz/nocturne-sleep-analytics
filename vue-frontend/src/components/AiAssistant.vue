@@ -44,7 +44,9 @@
               <span class="trace-dot"></span>
               <span>已调用工具：{{ msg.traces.map(t => `${t.label} (${t.latencyMs}ms)`).join(' · ') }}</span>
             </div>
-            <div class="assistant-prose" v-html="formatMarkdown(msg.content || (msg.streaming ? '正在分析监测数据…' : ''))"></div>
+            <div v-if="msg.streaming && !msg.content" class="typing-line">正在调用工具并分析监测数据…</div>
+            <div v-else class="assistant-prose" v-html="renderMarkdown(msg.content)"></div>
+            <span v-if="msg.streaming && msg.content" class="stream-cursor" aria-hidden="true">▍</span>
           </template>
         </div>
       </div>
@@ -72,6 +74,7 @@
 <script setup>
 import { ref, nextTick } from 'vue'
 import request from '../api/request'
+import { renderMarkdown } from '../utils/markdown'
 
 defineProps({ open: { type: Boolean, default: false } })
 defineEmits(['close'])
@@ -186,19 +189,6 @@ const scrollBottom = () => {
     if (msgListRef.value) msgListRef.value.scrollTop = msgListRef.value.scrollHeight
   })
 }
-
-const formatMarkdown = (text) => {
-  if (!text) return ''
-  return String(text)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/^###\s+(.*)$/gm, '<div class="md-h3">$1</div>')
-    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-    .replace(/\*(.*?)\*/g, '<em>$1</em>')
-    .replace(/`(.*?)`/g, '<code>$1</code>')
-    .replace(/\n/g, '<br/>')
-}
 </script>
 
 <style scoped>
@@ -258,12 +248,21 @@ const formatMarkdown = (text) => {
 
 .chat-messages {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 18px;
   display: flex;
   flex-direction: column;
   gap: 16px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
 }
+.chat-messages::-webkit-scrollbar { width: 6px; }
+.chat-messages::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-radius: 999px; }
+.chat-messages::-webkit-scrollbar-track { background: transparent; }
+
+.msg-block { min-width: 0; }
 
 .welcome-stage { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; }
 .welcome-title { font-size: 15px; font-weight: 600; color: var(--text-primary); }
@@ -323,14 +322,125 @@ const formatMarkdown = (text) => {
   flex-shrink: 0;
 }
 
-.assistant-prose { font-size: 13px; line-height: 1.7; color: var(--text-prose); }
-.assistant-prose :deep(.md-h3) {
-  font-size: 13.5px;
+.assistant-prose {
+  min-width: 0;
+  word-break: break-word;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-prose);
+}
+.assistant-prose :deep(.md-h1),
+.assistant-prose :deep(.md-h2),
+.assistant-prose :deep(.md-h3),
+.assistant-prose :deep(.md-h4) {
+  color: var(--text-primary);
+  font-weight: 600;
+  line-height: 1.4;
+  margin: 14px 0 6px;
+}
+.assistant-prose :deep(.md-h1) { font-size: 15px; }
+.assistant-prose :deep(.md-h2) { font-size: 14px; padding-bottom: 4px; border-bottom: 1px solid var(--border-subtle); }
+.assistant-prose :deep(.md-h3) { font-size: 13.5px; }
+.assistant-prose :deep(.md-h4) { font-size: 12.5px; color: var(--text-secondary); }
+.assistant-prose :deep(> :first-child) { margin-top: 0; }
+.assistant-prose :deep(> :last-child) { margin-bottom: 0; }
+
+.assistant-prose :deep(.md-p) { margin: 0 0 8px; }
+.assistant-prose :deep(.md-list) {
+  margin: 4px 0 10px;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.assistant-prose :deep(.md-list li) { line-height: 1.65; }
+.assistant-prose :deep(.md-quote) {
+  margin: 8px 0;
+  padding: 6px 10px;
+  border-left: 2px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  border-radius: 0 6px 6px 0;
+}
+.assistant-prose :deep(.md-hr) {
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  margin: 12px 0;
+}
+.assistant-prose :deep(.md-table-wrap) {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 8px 0 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+.assistant-prose :deep(.md-table-wrap::-webkit-scrollbar) { height: 5px; }
+.assistant-prose :deep(.md-table-wrap::-webkit-scrollbar-thumb) { background: rgba(255, 255, 255, 0.16); border-radius: 999px; }
+.assistant-prose :deep(.md-table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.assistant-prose :deep(.md-table th) {
+  padding: 7px 9px;
   font-weight: 600;
   color: var(--text-primary);
-  margin: 8px 0 4px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-default);
+  white-space: nowrap;
 }
-.assistant-prose :deep(strong) { color: var(--text-primary); }
+.assistant-prose :deep(.md-table td) {
+  padding: 6px 9px;
+  color: var(--text-prose);
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: top;
+  white-space: normal;
+  word-break: break-word;
+}
+.assistant-prose :deep(.md-table td:first-child) { white-space: nowrap; }
+.assistant-prose :deep(.md-table tbody tr:last-child td) { border-bottom: none; }
+.assistant-prose :deep(.md-table tbody tr:hover td) { background: rgba(255, 255, 255, 0.025); }
+
+.assistant-prose :deep(.md-code-block) {
+  margin: 8px 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+.assistant-prose :deep(.md-code-lang) {
+  padding: 4px 10px;
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+}
+.assistant-prose :deep(.md-code-block pre) {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+.assistant-prose :deep(.md-code-block pre code) {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: inherit;
+}
+
+.assistant-prose :deep(strong) { color: var(--text-primary); font-weight: 600; }
+.assistant-prose :deep(em) { color: var(--text-secondary); }
+.assistant-prose :deep(a) { color: var(--text-primary); text-decoration: underline; text-underline-offset: 2px; }
 .assistant-prose :deep(code) {
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
@@ -338,6 +448,18 @@ const formatMarkdown = (text) => {
   border-radius: 4px;
   font-family: var(--font-mono);
   font-size: 11.5px;
+}
+
+.typing-line { font-size: 12.5px; color: var(--text-muted); }
+.stream-cursor {
+  display: inline-block;
+  color: var(--text-primary);
+  margin-left: 2px;
+  animation: cursor-blink 1s steps(2, start) infinite;
+}
+@keyframes cursor-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.15; }
 }
 
 .chat-input-area {

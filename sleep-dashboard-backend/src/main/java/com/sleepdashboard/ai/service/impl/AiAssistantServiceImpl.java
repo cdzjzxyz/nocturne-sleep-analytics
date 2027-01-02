@@ -24,7 +24,13 @@ import org.springframework.web.client.RestTemplate;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import javax.annotation.PostConstruct;
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,8 +42,11 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -81,11 +90,14 @@ public class AiAssistantServiceImpl implements AiAssistantService {
     @Value("${sleep-dashboard.ai.model-name:deepseek-chat}")
     private String modelName;
 
-    @Value("${sleep-dashboard.ai.connect-timeout-ms:10000}")
-    private int connectTimeoutMs;
+    @Value("${sleep-dashboard.ai.max-tokens:2400}")
+    private int maxTokens = 2400;
 
-    @Value("${sleep-dashboard.ai.read-timeout-ms:30000}")
-    private int readTimeoutMs;
+    @Value("${sleep-dashboard.ai.connect-timeout-ms:10000}")
+    private int connectTimeoutMs = 10000;
+
+    @Value("${sleep-dashboard.ai.read-timeout-ms:90000}")
+    private int readTimeoutMs = 90000;
 
     private RestTemplate restTemplate;
 
@@ -175,29 +187,66 @@ public class AiAssistantServiceImpl implements AiAssistantService {
     @Override
     public void streamChat(String message, List<Map<String, String>> history, Long userId, SseEmitter emitter) {
         sseExecutor.submit(() -> {
+            long startNs = System.nanoTime();
             try {
                 if (message == null || message.trim().isEmpty()) {
                     sendSseEvent(emitter, "error", Collections.singletonMap("message", "提问内容不能为空"));
                     emitter.complete();
                     return;
                 }
-                Map<String, Object> result = executeAgent(message, history, userId);
-                @SuppressWarnings("unchecked")
-                List<Map<String, Object>> traces = (List<Map<String, Object>>) result.getOrDefault("traces", Collections.emptyList());
-                for (Map<String, Object> trace : traces) {
-                    sendSseEvent(emitter, "trace", trace);
+                if (userId == null) {
+                    sendSseEvent(emitter, "token", Collections.singletonMap("delta", "未登录，请先登录系统。"));
+                    Map<String, Object> donePayload = new LinkedHashMap<>();
+                    donePayload.put("mode", "unauthenticated");
+                    donePayload.put("latencyMs", 0L);
+                    sendSseEvent(emitter, "done", donePayload);
+                    emitter.complete();
+                    return;
                 }
 
-                String reply = String.valueOf(result.getOrDefault("reply", ""));
-                int chunkSize = 18;
-                for (int i = 0; i < reply.length(); i += chunkSize) {
-                    String chunk = reply.substring(i, Math.min(reply.length(), i + chunkSize));
-                    sendSseEvent(emitter, "token", Collections.singletonMap("delta", chunk));
-                    Thread.sleep(16);
+                UserVO userVO = sysUserService.getLoginUserInfo(userId);
+                String currentUsername = userVO != null ? userVO.getUsername() : "root";
+                boolean hasPersonalData = hasUserRecords(currentUsername);
+                List<Map<String, Object>> traces = new ArrayList<>();
+
+                String mode = "local_tool_router";
+                boolean handledByLlm = false;
+                AtomicBoolean streamedAnyToken = new AtomicBoolean(false);
+
+                if (llmKey != null && !llmKey.trim().isEmpty()) {
+                    try {
+                        handledByLlm = runDeepSeekFunctionCallingStream(
+                                message, history, currentUsername, hasPersonalData, traces, emitter, streamedAnyToken);
+                        if (handledByLlm) {
+                            mode = "deepseek_tool_calling_stream";
+                        }
+                    } catch (Exception e) {
+                        log.warn("[AiAssistant] DeepSeek 流式 Tool Calling 异常 ({}), 已输出 token={}",
+                                e.getMessage(), streamedAnyToken.get());
+                        if (streamedAnyToken.get()) {
+                            handledByLlm = true;
+                            mode = "deepseek_tool_calling_stream_partial";
+                        }
+                    }
                 }
+
+                if (!handledByLlm) {
+                    traces.clear();
+                    String reply = runLocalToolRouter(message, currentUsername, hasPersonalData, traces);
+                    for (Map<String, Object> trace : traces) {
+                        sendSseEvent(emitter, "trace", trace);
+                    }
+                    int chunkSize = 18;
+                    for (int i = 0; i < reply.length(); i += chunkSize) {
+                        String chunk = reply.substring(i, Math.min(reply.length(), i + chunkSize));
+                        sendSseEvent(emitter, "token", Collections.singletonMap("delta", chunk));
+                        Thread.sleep(12);
+                    }
+                }
+
                 Map<String, Object> donePayload = new LinkedHashMap<>();
-                donePayload.put("mode", result.getOrDefault("mode", "local_tool_router"));
-                donePayload.put("latencyMs", result.getOrDefault("latencyMs", 0L));
+                donePayload.put("mode", mode);
+                donePayload.put("latencyMs", (System.nanoTime() - startNs) / 1_000_000L);
                 sendSseEvent(emitter, "done", donePayload);
                 emitter.complete();
             } catch (Exception e) {
@@ -260,21 +309,22 @@ public class AiAssistantServiceImpl implements AiAssistantService {
     // 1. OpenAI/DeepSeek Function Calling 循环（最多 3 轮工具调用熔断）
     // =========================================================================
 
-    private String runDeepSeekFunctionCalling(
+    private String buildSystemPrompt(String currentUsername, boolean hasPersonalData) {
+        return "你是 Nocturne 睡眠健康大数据分析平台的 AI 智能诊断顾问，拥有临床睡眠医学与 CBT-I 认知行为干预背景。\n" +
+                "当前登录账号：" + currentUsername + (hasPersonalData ? "（个人监测用户）" : "（平台管理员，无个人手环数据，可直接调用全量群体工具或查询指定 user_id）") + "。\n" +
+                "【严格规范】\n" +
+                "1. 回答任何统计数字、个人画像、模型表现或参数模拟得分前，必须先调用对应工具获取真实数据库/PMML结果，严禁编造数字；若用户只是普通打招呼，可直接简洁介绍你的分析能力，无需强行调用工具。\n" +
+                "2. 按「核心结论 → 关键指标定位 → 可执行 CBT-I 建议」结构化中文 Markdown 输出（可使用标题、精简 3-5 列表格与列表），简洁完整、避免截断。";
+    }
+
+    private List<Map<String, Object>> buildInitialMessages(
             String message,
             List<Map<String, String>> history,
             String currentUsername,
-            boolean hasPersonalData,
-            List<Map<String, Object>> traces
-    ) throws Exception {
-        String systemPrompt = "你是 Nocturne 睡眠健康大数据分析平台的 AI 智能诊断顾问，拥有临床睡眠医学与 CBT-I 认知行为干预背景。\n" +
-                "当前登录账号：" + currentUsername + (hasPersonalData ? "（个人监测用户）" : "（平台管理员，无个人手环数据，可直接调用全量群体工具或查询指定 user_id）") + "。\n" +
-                "【严格规范】\n" +
-                "1. 回答任何统计数字、个人画像、模型表现或参数模拟得分前，必须先调用对应工具获取真实数据库/PMML结果，严禁编造数字。\n" +
-                "2. 按「核心结论 → 关键指标定位 → 可执行 CBT-I 建议」三段式中文 Markdown 输出，简洁精准（350 字以内）。";
-
+            boolean hasPersonalData
+    ) {
         List<Map<String, Object>> messages = new ArrayList<>();
-        messages.add(kv("role", "system", "content", systemPrompt));
+        messages.add(kv("role", "system", "content", buildSystemPrompt(currentUsername, hasPersonalData)));
         if (history != null && !history.isEmpty()) {
             int start = Math.max(0, history.size() - MAX_HISTORY_MESSAGES);
             for (int i = start; i < history.size(); i++) {
@@ -283,7 +333,17 @@ public class AiAssistantServiceImpl implements AiAssistantService {
             }
         }
         messages.add(kv("role", "user", "content", message));
+        return messages;
+    }
 
+    private String runDeepSeekFunctionCalling(
+            String message,
+            List<Map<String, String>> history,
+            String currentUsername,
+            boolean hasPersonalData,
+            List<Map<String, Object>> traces
+    ) throws Exception {
+        List<Map<String, Object>> messages = buildInitialMessages(message, history, currentUsername, hasPersonalData);
         List<Map<String, Object>> toolsSchema = buildToolsSchema();
 
         for (int round = 0; round < MAX_TOOL_ROUNDS; round++) {
@@ -293,6 +353,7 @@ public class AiAssistantServiceImpl implements AiAssistantService {
             body.put("tools", toolsSchema);
             body.put("tool_choice", "auto");
             body.put("temperature", 0.3);
+            body.put("max_tokens", maxTokens);
 
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
@@ -315,7 +376,7 @@ public class AiAssistantServiceImpl implements AiAssistantService {
                     String fnName = tc.path("function").path("name").asText();
                     String argsRaw = tc.path("function").path("arguments").asText("{}");
                     @SuppressWarnings("unchecked")
-                    Map<String, Object> args = objectMapper.readValue(argsRaw, Map.class);
+                    Map<String, Object> args = parseJsonArgs(argsRaw);
                     Map<String, Object> toolResult = dispatchTool(fnName, args, currentUsername, traces);
                     Map<String, Object> toolMsg = new LinkedHashMap<>();
                     toolMsg.put("role", "tool");
@@ -335,6 +396,245 @@ public class AiAssistantServiceImpl implements AiAssistantService {
         return runLocalToolRouter(message, currentUsername, hasPersonalData, traces);
     }
 
+    /**
+     * 真流式 OpenAI/DeepSeek Function Calling：每轮均以 stream=true 接入模型，
+     * 工具执行完成立即推送 event: trace，最终正文 token 到达即逐字推送 event: token。
+     */
+    private boolean runDeepSeekFunctionCallingStream(
+            String message,
+            List<Map<String, String>> history,
+            String currentUsername,
+            boolean hasPersonalData,
+            List<Map<String, Object>> traces,
+            SseEmitter emitter,
+            AtomicBoolean streamedAnyToken
+    ) throws Exception {
+        List<Map<String, Object>> messages = buildInitialMessages(message, history, currentUsername, hasPersonalData);
+        List<Map<String, Object>> toolsSchema = buildToolsSchema();
+
+        for (int round = 0; round < MAX_TOOL_ROUNDS; round++) {
+            StreamRoundResult roundResult = executeStreamingLlmRound(messages, toolsSchema, true, emitter, streamedAnyToken);
+            if (roundResult.toolCalls.isEmpty()) {
+                return streamedAnyToken.get() || !roundResult.content.isEmpty();
+            }
+
+            Map<String, Object> assistantMsg = new LinkedHashMap<>();
+            assistantMsg.put("role", "assistant");
+            assistantMsg.put("content", roundResult.content.isEmpty() ? null : roundResult.content);
+            assistantMsg.put("tool_calls", roundResult.toolCalls);
+            messages.add(assistantMsg);
+
+            for (int i = 0; i < roundResult.toolCalls.size(); i++) {
+                Map<String, Object> tc = roundResult.toolCalls.get(i);
+                String callId = String.valueOf(tc.getOrDefault("id", "call_" + round + "_" + i));
+                @SuppressWarnings("unchecked")
+                Map<String, Object> fn = (Map<String, Object>) tc.get("function");
+                String fnName = fn != null ? String.valueOf(fn.getOrDefault("name", "")) : "";
+                String argsRaw = fn != null ? String.valueOf(fn.getOrDefault("arguments", "{}")) : "{}";
+
+                Map<String, Object> args = parseJsonArgs(argsRaw);
+                Map<String, Object> toolResult = dispatchTool(fnName, args, currentUsername, traces);
+                if (!traces.isEmpty()) {
+                    sendSseEvent(emitter, "trace", traces.get(traces.size() - 1));
+                }
+                Map<String, Object> toolMsg = new LinkedHashMap<>();
+                toolMsg.put("role", "tool");
+                toolMsg.put("tool_call_id", callId);
+                toolMsg.put("content", objectMapper.writeValueAsString(toolResult));
+                messages.add(toolMsg);
+            }
+        }
+
+        // 触发最大工具轮数熔断后，禁用 tools 并真流式生成最终回答
+        StreamRoundResult finalResult = executeStreamingLlmRound(messages, toolsSchema, false, emitter, streamedAnyToken);
+        return streamedAnyToken.get() || !finalResult.content.isEmpty();
+    }
+
+    private StreamRoundResult executeStreamingLlmRound(
+            List<Map<String, Object>> messages,
+            List<Map<String, Object>> toolsSchema,
+            boolean includeTools,
+            SseEmitter emitter,
+            AtomicBoolean streamedAnyToken
+    ) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", modelName);
+        body.put("messages", messages);
+        body.put("temperature", 0.3);
+        body.put("max_tokens", maxTokens);
+        body.put("stream", true);
+        if (includeTools) {
+            body.put("tools", toolsSchema);
+            body.put("tool_choice", "auto");
+        }
+
+        URL url = new URL(llmUrl);
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setRequestMethod("POST");
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("Authorization", "Bearer " + llmKey.trim());
+        conn.setRequestProperty("Accept", "text/event-stream");
+        conn.setRequestProperty("Accept-Encoding", "identity");
+        conn.setDoOutput(true);
+        conn.setConnectTimeout(Math.max(connectTimeoutMs, 10_000));
+        conn.setReadTimeout(Math.max(readTimeoutMs, 90_000));
+
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(objectMapper.writeValueAsBytes(body));
+            os.flush();
+        }
+
+        int statusCode = conn.getResponseCode();
+        if (statusCode < 200 || statusCode >= 300) {
+            String errText = readSmallBody(conn.getErrorStream());
+            throw new IOException("LLM HTTP " + statusCode + ": " + errText);
+        }
+
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+            return consumeOpenAiSseStream(br, objectMapper, token -> {
+                streamedAnyToken.set(true);
+                try {
+                    sendSseEvent(emitter, "token", Collections.singletonMap("delta", token));
+                } catch (IOException ioEx) {
+                    throw new RuntimeException(ioEx);
+                }
+            });
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    public static final class StreamRoundResult {
+        public final String content;
+        public final List<Map<String, Object>> toolCalls;
+
+        public StreamRoundResult(String content, List<Map<String, Object>> toolCalls) {
+            this.content = content;
+            this.toolCalls = toolCalls;
+        }
+    }
+
+    public static StreamRoundResult consumeOpenAiSseStream(
+            BufferedReader reader,
+            ObjectMapper mapper,
+            Consumer<String> onToken
+    ) throws IOException {
+        StringBuilder contentBuilder = new StringBuilder();
+        TreeMap<Integer, Map<String, Object>> toolCallsByIdx = new TreeMap<>();
+        String line;
+
+        while ((line = reader.readLine()) != null) {
+            String trimmed = line.trim();
+            if (!trimmed.startsWith("data:")) {
+                continue;
+            }
+            String payload = trimmed.substring(5).trim();
+            if (payload.isEmpty()) {
+                continue;
+            }
+            if ("[DONE]".equals(payload)) {
+                break;
+            }
+            JsonNode evt;
+            try {
+                evt = mapper.readTree(payload);
+            } catch (Exception ignored) {
+                continue;
+            }
+            JsonNode choices = evt.path("choices");
+            if (!choices.isArray() || choices.size() == 0) {
+                continue;
+            }
+            JsonNode delta = choices.get(0).path("delta");
+
+            JsonNode tcDeltas = delta.path("tool_calls");
+            if (tcDeltas.isArray()) {
+                for (JsonNode tcDelta : tcDeltas) {
+                    int idx = tcDelta.path("index").asInt(0);
+                    Map<String, Object> entry = toolCallsByIdx.computeIfAbsent(idx, k -> {
+                        Map<String, Object> m = new LinkedHashMap<>();
+                        m.put("id", "");
+                        m.put("type", "function");
+                        Map<String, Object> fn = new LinkedHashMap<>();
+                        fn.put("name", "");
+                        fn.put("arguments", "");
+                        m.put("function", fn);
+                        return m;
+                    });
+                    if (tcDelta.hasNonNull("id") && !tcDelta.path("id").asText().isEmpty()) {
+                        entry.put("id", tcDelta.path("id").asText());
+                    }
+                    if (tcDelta.hasNonNull("type") && !tcDelta.path("type").asText().isEmpty()) {
+                        entry.put("type", tcDelta.path("type").asText());
+                    }
+                    JsonNode fnDelta = tcDelta.path("function");
+                    if (fnDelta.isObject()) {
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> fn = (Map<String, Object>) entry.get("function");
+                        if (fnDelta.hasNonNull("name")) {
+                            fn.put("name", String.valueOf(fn.get("name")) + fnDelta.path("name").asText(""));
+                        }
+                        if (fnDelta.hasNonNull("arguments")) {
+                            fn.put("arguments", String.valueOf(fn.get("arguments")) + fnDelta.path("arguments").asText(""));
+                        }
+                    }
+                }
+            }
+
+            if (delta.hasNonNull("content")) {
+                String token = delta.path("content").asText("");
+                if (!token.isEmpty()) {
+                    contentBuilder.append(token);
+                    if (onToken != null) {
+                        onToken.accept(token);
+                    }
+                }
+            }
+        }
+
+        List<Map<String, Object>> assembledToolCalls = new ArrayList<>();
+        int fallbackIdx = 0;
+        for (Map<String, Object> tc : toolCallsByIdx.values()) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> fn = (Map<String, Object>) tc.get("function");
+            String name = fn != null ? String.valueOf(fn.getOrDefault("name", "")).trim() : "";
+            if (!name.isEmpty()) {
+                if (String.valueOf(tc.getOrDefault("id", "")).isEmpty()) {
+                    tc.put("id", "call_stream_" + fallbackIdx);
+                }
+                assembledToolCalls.add(tc);
+            }
+            fallbackIdx++;
+        }
+        return new StreamRoundResult(contentBuilder.toString(), assembledToolCalls);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> parseJsonArgs(String argsRaw) {
+        if (argsRaw == null || argsRaw.trim().isEmpty()) {
+            return Collections.emptyMap();
+        }
+        try {
+            return objectMapper.readValue(argsRaw, Map.class);
+        } catch (Exception ignored) {
+            return Collections.emptyMap();
+        }
+    }
+
+    private String readSmallBody(InputStream in) {
+        if (in == null) return "";
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null && sb.length() < 400) {
+                sb.append(line);
+            }
+            return sb.toString();
+        } catch (IOException ignored) {
+            return "";
+        }
+    }
+
     // =========================================================================
     // 2. 本地工具路由引擎（无 API Key 或网络降级时同样基于真实 MySQL + PMML 回复）
     // =========================================================================
@@ -345,7 +645,15 @@ public class AiAssistantServiceImpl implements AiAssistantService {
             boolean hasPersonalData,
             List<Map<String, Object>> traces
     ) {
-        String lower = message == null ? "" : message.toLowerCase();
+        String lower = message == null ? "" : message.trim().toLowerCase();
+        if (lower.equals("你好") || lower.equals("您好") || lower.equals("hi") || lower.equals("hello")
+                || lower.equals("你是谁") || lower.equals("你能做什么")) {
+            return "你好！我是 **Nocturne AI 睡眠健康诊断助手**。\n\n" +
+                    "我可以按需查询 MySQL 数仓与调用 JPMML 随机森林模型，协助你：\n" +
+                    "- **全量人群风险洞察**：分析 19,962 条监测样本与 3 类人群聚类画像\n" +
+                    "- **指定用户诊断**：输入如 `查询 user_00332 的睡眠画像` 获取个人指标与 CBT-I 建议\n" +
+                    "- **PMML 参数模拟预测**：模拟降低压力、减少睡前屏幕后的预期睡眠得分";
+        }
         StringBuilder sb = new StringBuilder();
 
         // 1) 检查是否要求 PMML 模拟预测
