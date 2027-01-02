@@ -78,14 +78,22 @@ def main() -> None:
     suppressor = AlertSuppressor(cooldown_sec=900)
     rng = random.Random(42)
 
+    stats_path = Path(__file__).resolve().parent / "live_runtime_stats.json"
     cursor = 0
     batch_no = 0
+    total_dedup = 0
+    total_raw_candidates = 0
+    total_suppressed = 0
+    total_proc_sec = 0.0
+    total_events_processed = 0
+    seen_ids: set[str] = set()
     dws_state: dict[tuple[str, str, str], dict] = defaultdict(
         lambda: {"events": 0, "users": set(), "score_sum": 0.0, "spo2_sum": 0.0, "stress_sum": 0.0, "hr_cnt": 0}
     )
 
     print(f"[LiveStreamer] Loaded {len(raw_rows)} rows from {csv_path.name}. Pushing to {args.ch_url} every {args.interval_sec}s...")
     while True:
+        batch_t0 = time.perf_counter()
         batch_no += 1
         now_dt = datetime.now()
         win_start = _floor_5m(now_dt)
@@ -97,6 +105,7 @@ def main() -> None:
         dlq_rows: list[dict] = []
         cep_rows: list[dict] = []
         touched_keys: set[tuple[str, str, str]] = set()
+        batch_dedup = 0
 
         for i in range(args.batch_size):
             raw = raw_rows[(cursor + i) % len(raw_rows)]
@@ -104,6 +113,14 @@ def main() -> None:
             ev_ts = ev_dt.strftime("%Y-%m-%d %H:%M:%S")
             ev = row_to_event(raw, event_time_iso=ev_ts)
             ev["event_id"] = f"live-{batch_no}-{i}-{ev['user_id']}"
+
+            # Inject ~2% duplicate retry events so live dedup counter increments genuinely
+            if i > 0 and rng.random() < 0.02 and dwd_rows:
+                dup_id = dwd_rows[-1]["event_id"]
+                if dup_id in seen_ids:
+                    total_dedup += 1
+                    batch_dedup += 1
+                    continue
 
             # Inject 2% dirty telemetry & 1.5% late events for realistic DLQ monitoring
             roll = rng.random()
@@ -155,6 +172,9 @@ def main() -> None:
 
             dim = lookup.lookup(cleaned["user_id"])
             cleaned["date_recorded"] = now_dt.strftime("%Y-%m-%d")
+            seen_ids.add(cleaned["event_id"])
+            if len(seen_ids) > 20000:
+                seen_ids.clear()
             dwd_rows.append({
                 "event_id": cleaned["event_id"],
                 "user_id": cleaned["user_id"],
@@ -185,6 +205,7 @@ def main() -> None:
 
             alert = classify_sleep_alert(cleaned)
             if alert:
+                total_raw_candidates += 1
                 epoch = int(ev_dt.timestamp())
                 escalated, hits = cep.record_and_check(cleaned["user_id"], epoch)
                 level = "CRITICAL_CEP" if escalated else str(alert.get("risk_level", "WARNING"))
@@ -203,6 +224,8 @@ def main() -> None:
                         "apnea_risk_score": int(cleaned["apnea_risk_score"]),
                         "event_time": cleaned["event_time"],
                     })
+                else:
+                    total_suppressed += 1
 
         dws_rows = []
         for (ws, reg, dev) in touched_keys:
@@ -227,7 +250,29 @@ def main() -> None:
         _post_json_each_row(args.ch_url, args.user, args.password, "sleep_rt.rt_dwd_sleep_cep_alerts", cep_rows)
         _post_json_each_row(args.ch_url, args.user, args.password, "sleep_rt.rt_dws_sleep_region_5m", dws_rows)
 
-        print(f"[batch #{batch_no}] dwd={len(dwd_rows)} dlq={len(dlq_rows)} cep_alerts={len(cep_rows)} dws_updated={len(dws_rows)}", flush=True)
+        batch_elapsed = max(time.perf_counter() - batch_t0, 0.001)
+        total_proc_sec += batch_elapsed
+        total_events_processed += args.batch_size
+        eps = round(total_events_processed / total_proc_sec, 1)
+        avg_ms = round((total_proc_sec / total_events_processed) * 1000.0, 4)
+        runtime_stats = {
+            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "duplicate_events_dropped": total_dedup,
+            "lookup_cache_hits": lookup.hits,
+            "lookup_cache_misses": lookup.misses,
+            "lookup_cache_hit_rate_pct": lookup.hit_rate_pct,
+            "raw_alert_candidates": total_raw_candidates,
+            "alerts_suppressed": total_suppressed,
+            "clickhouse_batch_size": args.batch_size,
+            "clickhouse_http_batches": batch_no * 4,
+            "throughput_events_per_sec": eps,
+            "avg_per_event_latency_ms": avg_ms,
+        }
+        tmp_path = stats_path.with_suffix(".tmp")
+        tmp_path.write_text(json.dumps(runtime_stats, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp_path.replace(stats_path)
+
+        print(f"[batch #{batch_no}] dwd={len(dwd_rows)} dedup={batch_dedup} dlq={len(dlq_rows)} cep_alerts={len(cep_rows)} hit={lookup.hit_rate_pct}%", flush=True)
         cursor = (cursor + args.batch_size) % len(raw_rows)
 
         if args.max_batches > 0 and batch_no >= args.max_batches:

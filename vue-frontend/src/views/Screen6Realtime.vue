@@ -241,6 +241,7 @@ const chStatusLabel = computed(() => {
 })
 
 const hitRateDisplay = computed(() => {
+  if (data.value.lookup_cache_hit_rate_pct === null || data.value.lookup_cache_hit_rate_pct === undefined) return '--'
   const v = Number(data.value.lookup_cache_hit_rate_pct)
   return Number.isFinite(v) ? v.toFixed(1) : '--'
 })
@@ -411,11 +412,13 @@ const pagedWindows = computed(() => {
 watch([selectedRegion, selectedDevice], () => { page.value = 1 })
 
 function fmtInt(v) {
+  if (v === null || v === undefined) return '--'
   const n = Number(v)
   return Number.isFinite(n) ? Math.round(n).toLocaleString('en-US') : '--'
 }
 
 function fmtNum(v) {
+  if (v === null || v === undefined) return '--'
   const n = Number(v)
   return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 1 }) : '--'
 }

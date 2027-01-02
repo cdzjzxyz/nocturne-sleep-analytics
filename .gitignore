@@ -36,3 +36,7 @@ venv/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Runtime live streamer telemetry
+realtime/live_runtime_stats.json
+realtime/live_runtime_stats.tmp
