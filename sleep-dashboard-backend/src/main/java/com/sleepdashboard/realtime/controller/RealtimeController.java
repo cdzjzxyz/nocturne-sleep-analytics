@@ -196,27 +196,84 @@ public class RealtimeController {
                 }
             }
 
-            long totalIn = dwdValid + dlqDirty + dlqLate;
-            long rawCandidates = Math.max(dwdHighRisk, cepCnt);
-            long suppressed = Math.max(0L, rawCandidates - cepCnt);
+            // 实时模式下不混用静态 benchmark_report.json 的去重/LRU/EPS；优先读取 live_runtime_stats.json，缺失则置 null 显示 "--"
+            Map<String, Object> liveStats = readLiveRuntimeStats();
+            long dedupDropped = 0L;
+            if (liveStats != null) {
+                dedupDropped = toLong(liveStats.get("duplicate_events_dropped"));
+                payload.put("duplicate_events_dropped", dedupDropped);
+                payload.put("lookup_cache_hits", toLong(liveStats.get("lookup_cache_hits")));
+                payload.put("lookup_cache_misses", toLong(liveStats.get("lookup_cache_misses")));
+                payload.put("lookup_cache_hit_rate_pct", liveStats.get("lookup_cache_hit_rate_pct"));
+                payload.put("throughput_events_per_sec", liveStats.get("throughput_events_per_sec"));
+                payload.put("avg_per_event_latency_ms", liveStats.get("avg_per_event_latency_ms"));
+                payload.put("clickhouse_batch_size", liveStats.get("clickhouse_batch_size"));
+                payload.put("clickhouse_http_batches", liveStats.get("clickhouse_http_batches"));
+                payload.put("clickhouse_payload_mb", null);
+                long statsRaw = toLong(liveStats.get("raw_alert_candidates"));
+                long statsSup = toLong(liveStats.get("alerts_suppressed"));
+                payload.put("raw_alert_candidates", statsRaw > 0 ? statsRaw : dwdHighRisk);
+                payload.put("alerts_suppressed", statsSup);
+            } else {
+                payload.put("duplicate_events_dropped", null);
+                payload.put("lookup_cache_hits", null);
+                payload.put("lookup_cache_misses", null);
+                payload.put("lookup_cache_hit_rate_pct", null);
+                payload.put("throughput_events_per_sec", null);
+                payload.put("avg_per_event_latency_ms", null);
+                payload.put("clickhouse_payload_mb", null);
+                payload.put("raw_alert_candidates", Math.max(dwdHighRisk, cepCnt));
+                payload.put("alerts_suppressed", Math.max(0L, Math.max(dwdHighRisk, cepCnt) - cepCnt));
+            }
 
+            long totalIn = dwdValid + dlqDirty + dlqLate + dedupDropped;
             payload.put("generated_at", LocalDateTime.now().format(TS_FMT));
             payload.put("engine", "clickhouse_live_stream");
-            payload.put("engine_note", "直连 ClickHouse 24.8 sleep_rt 实时表（rt_dwd_sleep_detail / rt_dwd_sleep_cep_alerts / rt_dws_sleep_region_5m / rt_dwd_sleep_dlq），开启自动刷新即可观察实时增长。");
+            payload.put("engine_note", "直连 ClickHouse 24.x sleep_rt 实时表（非快照数值来自 live_runtime_stats.json 推送进程实时统计，缺失项显示 --）。");
             payload.put("total_events_in", totalIn);
             payload.put("dwd_valid_events", dwdValid);
             payload.put("dlq_dirty_intercepted", dlqDirty);
             payload.put("dlq_late_intercepted", dlqLate);
             payload.put("dlq_reason_counts", dlqMap);
             payload.put("dws_5min_windows_emitted", dwsTotal);
-            payload.put("raw_alert_candidates", rawCandidates);
             payload.put("cep_critical_alerts", cepCnt);
-            payload.put("alerts_suppressed", suppressed);
             payload.put("ads_high_risk_alerts", dwdHighRisk);
             payload.put("dws_sample_windows", windows);
             return true;
         } catch (Exception ignored) {
             return false;
+        }
+    }
+
+    private static Map<String, Object> readLiveRuntimeStats() {
+        List<Path> candidates = Arrays.asList(
+                Paths.get("../realtime/live_runtime_stats.json"),
+                Paths.get("realtime/live_runtime_stats.json")
+        );
+        for (Path p : candidates) {
+            if (Files.isRegularFile(p)) {
+                try {
+                    return OBJECT_MAPPER.readValue(
+                            Files.readAllBytes(p), new TypeReference<Map<String, Object>>() {});
+                } catch (IOException ignored) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static long toLong(Object v) {
+        if (v == null) {
+            return 0L;
+        }
+        if (v instanceof Number) {
+            return ((Number) v).longValue();
+        }
+        try {
+            return Long.parseLong(String.valueOf(v));
+        } catch (NumberFormatException ignored) {
+            return 0L;
         }
     }
 
