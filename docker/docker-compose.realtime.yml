@@ -50,6 +50,7 @@ services:
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic dwd_sleep_dlq --partitions 3 --replication-factor 1
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic dws_sleep_region_5m --partitions 3 --replication-factor 1
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic sleep_alerts --partitions 3 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic sleep_cep_alerts --partitions 3 --replication-factor 1
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic sleep_region_metrics --partitions 3 --replication-factor 1
         echo "Real-Time DW Kafka topics initialized (ODS / DWD / DLQ / DWS / ADS)."
     networks:
@@ -61,7 +62,7 @@ services:
     hostname: flink-jobmanager
     command: jobmanager
     ports:
-      - "8081:8081"
+      - "18081:8081"
     environment:
       - |
         FLINK_PROPERTIES=
