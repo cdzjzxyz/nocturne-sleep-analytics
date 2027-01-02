@@ -1,6 +1,7 @@
 package com.sleepdashboard;
 
 import com.auth0.jwt.interfaces.DecodedJWT;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sleepdashboard.ai.service.impl.AiAssistantServiceImpl;
 import com.sleepdashboard.auth.util.JwtUtil;
 import com.sleepdashboard.auth.util.PasswordUtil;
@@ -11,6 +12,12 @@ import com.sleepdashboard.prediction.service.PredictionService;
 import org.jpmml.evaluator.Evaluator;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
+
+import java.io.BufferedReader;
+import java.io.StringReader;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -80,6 +87,39 @@ class SecurityAndPmmlUnitTests {
                 "https://api.deepseek.com/chat/completions",
                 AiAssistantServiceImpl.normalizeChatCompletionsUrl("https://api.deepseek.com/chat/completions")
         );
+    }
+
+    @Test
+    void testOpenAiSseStreamAccumulatorHandlesToolCallsAndTokens() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+
+        String toolStream =
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_abc\",\"type\":\"function\",\"function\":{\"name\":\"get_user_sleep_profile\",\"arguments\":\"\"}}]}}]}\n" +
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"user_id\\\":\\\"user_00332\\\"}\"}}]}}]}\n" +
+                "data: [DONE]\n";
+        List<String> noTokens = new ArrayList<>();
+        AiAssistantServiceImpl.StreamRoundResult toolRound = AiAssistantServiceImpl.consumeOpenAiSseStream(
+                new BufferedReader(new StringReader(toolStream)), mapper, noTokens::add);
+        assertTrue(noTokens.isEmpty());
+        assertEquals(1, toolRound.toolCalls.size());
+        assertEquals("call_abc", toolRound.toolCalls.get(0).get("id"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> fn = (Map<String, Object>) toolRound.toolCalls.get(0).get("function");
+        assertEquals("get_user_sleep_profile", fn.get("name"));
+        assertEquals("{\"user_id\":\"user_00332\"}", fn.get("arguments"));
+
+        String contentStream =
+                "data: {\"choices\":[{\"delta\":{\"content\":\"### 睡眠诊断\\n\"}}]}\n" +
+                "data: {\"choices\":[{\"delta\":{\"content\":\"| 指标 | 数值 |\\n\"}}]}\n" +
+                "data: [DONE]\n";
+        List<String> streamedTokens = new ArrayList<>();
+        AiAssistantServiceImpl.StreamRoundResult contentRound = AiAssistantServiceImpl.consumeOpenAiSseStream(
+                new BufferedReader(new StringReader(contentStream)), mapper, streamedTokens::add);
+        assertTrue(contentRound.toolCalls.isEmpty());
+        assertEquals(2, streamedTokens.size());
+        assertEquals("### 睡眠诊断\n", streamedTokens.get(0));
+        assertEquals("| 指标 | 数值 |\n", streamedTokens.get(1));
+        assertEquals("### 睡眠诊断\n| 指标 | 数值 |\n", contentRound.content);
     }
 
     private PredictRequest buildRequest(double stressScore) {

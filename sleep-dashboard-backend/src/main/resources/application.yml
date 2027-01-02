@@ -35,8 +35,9 @@ sleep-dashboard:
     llm-url: ${LLM_BASE_URL:${DEEPSEEK_API_URL:https://api.deepseek.com}}
     llm-key: ${LLM_API_KEY:${DEEPSEEK_API_KEY:}}
     model-name: ${LLM_MODEL:${DEEPSEEK_MODEL:deepseek-chat}}
+    max-tokens: ${LLM_MAX_TOKENS:2400}
     connect-timeout-ms: 10000
-    read-timeout-ms: 30000
+    read-timeout-ms: 90000
 
 
 springdoc:
