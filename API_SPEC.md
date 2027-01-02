@@ -138,3 +138,45 @@ SSE 流式推送接口（`Content-Type: text/event-stream`），请求体同 `/a
 - `event: token` — 增量文本片段 `{"delta":"..."}`
 - `event: done` — 完成元信息 `{"mode":"deepseek_tool_calling|local_tool_router","latencyMs":85}`
 - `event: error` — 异常提示 `{"message":"..."}`
+
+---
+
+## 八、屏 6：实时数仓流监测 (`/api/realtime`)
+
+### `GET /api/realtime/overview`
+读取 `realtime/benchmark_report.json`（可通过环境变量 `REALTIME_BENCHMARK_PATH` 覆盖），并对 ClickHouse（`CLICKHOUSE_PING_URL`，默认 `http://localhost:8123/ping`）执行 `200ms` 快速存活探测。
+
+响应 `data` 字段说明（`engine` 诚实标注参考算子来源，未找到报告文件时返回 `report_loaded: false` 的安全默认值）：
+```json
+{
+  "engine": "python_reference_pipeline",
+  "engine_note": "单机 Python 参考流算子压测（镜像 Flink 1.19 Watermark/CEP/Lookup Join 语义）；集群吞吐需在 Kafka+Flink+ClickHouse 容器环境实测",
+  "report_loaded": true,
+  "clickhouse_connected": false,
+  "clickhouse_probe_target": "localhost:8123",
+  "data_source_mode": "reference_snapshot",
+  "total_events_in": 102875,
+  "dwd_valid_events": 95169,
+  "duplicate_events_dropped": 4090,
+  "dlq_dirty_intercepted": 2055,
+  "dlq_late_intercepted": 1561,
+  "dlq_reason_counts": {
+    "spo2_out_of_bounds": 2055,
+    "late_behind_watermark": 1561
+  },
+  "dws_5min_windows_emitted": 150,
+  "raw_alert_candidates": 13950,
+  "cep_critical_alerts": 8181,
+  "alerts_suppressed": 5792,
+  "ads_high_risk_alerts": 8158,
+  "lookup_cache_hits": 93169,
+  "lookup_cache_misses": 2000,
+  "lookup_cache_hit_rate_pct": 97.9,
+  "throughput_events_per_sec": 63030.0,
+  "avg_per_event_latency_ms": 0.0159,
+  "clickhouse_batch_size": 500,
+  "clickhouse_http_batches": 192,
+  "clickhouse_payload_mb": 42.14,
+  "dws_sample_windows": [{ "window_start": "2026-06-01 22:00:00", "window_end": "2026-06-01 22:05:00", "region": "亚洲", "device_model": "AlphaWatch X1", "event_count": 1023, "unique_users": 435, "avg_sleep_score": 57.84, "avg_spo2_min": 96.12, "avg_stress_score": 34.88, "high_risk_count": 128, "high_risk_rate_pct": 12.51 }]
+}
+```
