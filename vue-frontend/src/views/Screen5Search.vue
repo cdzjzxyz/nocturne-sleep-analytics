@@ -1317,7 +1317,7 @@ const diagnosticReport = computed(() => {
     if (alcohol > 0.8) {
       items.push({
         type: 'danger', title: `酒精破坏深睡眠 (Alcohol: ${alcohol.toFixed(1)}U)`,
-        desc: `均饮酒超标（${alcohol.toFixed(1)} 单位）。酒精会严重缩短 REM（快速眼动）睡眠并引发后半夜频繁微觉醒。`
+        desc: `日均饮酒超标（${alcohol.toFixed(1)} 单位）。酒精会严重缩短 REM（快速眼动）睡眠并引发后半夜频繁微觉醒。`
       })
     } else if (alcohol > 0.3) {
       items.push({

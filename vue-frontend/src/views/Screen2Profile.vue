@@ -515,8 +515,9 @@ const loading = ref(true)
 
 const username = ref(localStorage.getItem('username') || '')
 const isRoot = computed(() => username.value === 'root')
-const targetUserIdInput = ref('')
-const currentTargetUserId = ref('')
+const defaultDemoUserId = isRoot.value ? 'user_00332' : ''
+const targetUserIdInput = ref(defaultDemoUserId)
+const currentTargetUserId = ref(defaultDemoUserId)
 
 async function switchTargetUser() {
   const target = targetUserIdInput.value.trim()
