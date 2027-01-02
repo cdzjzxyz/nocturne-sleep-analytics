@@ -38,6 +38,12 @@ const routes = [
     component: () => import('../views/Screen5Search.vue'), 
     meta: { title: '极速检索与高危日志' } 
   },
+  { 
+    path: '/screen6', 
+    name: 'screen6', 
+    component: () => import('../views/Screen6Realtime.vue'), 
+    meta: { title: '实时数仓流监测' } 
+  },
 ]
 
 const router = createRouter({

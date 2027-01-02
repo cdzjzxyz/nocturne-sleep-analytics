@@ -148,11 +148,51 @@ def test_clickhouse_realtime_dw_ddl_best_practices():
         "sleep_rt.rt_ads_region_realtime_kpi",
         "sleep_rt.mv_rt_dwd_to_ads",
         "sleep_rt.rt_dwd_sleep_dlq",
+        "sleep_rt.rt_dwd_sleep_cep_alerts",
         "ReplacingMergeTree(ingested_at)",
         "AggregatingMergeTree()",
         "TTL event_time + INTERVAL 90 DAY",
     ]:
         assert token in ddl, f"Missing ClickHouse RT-DW DDL token: {token}"
+
+
+def test_cep_escalation_alert_suppression_and_lookup_cache():
+    from core import AlertSuppressor, CepAlertTracker, UserDimensionLookupCache, process_realtime_dw_stream
+
+    # Lookup Join LRU cache
+    cache = UserDimensionLookupCache(
+        {"user_001": {"age": "65", "gender": "male", "bmi": "30.2"}}, max_size=16
+    )
+    info1 = cache.lookup("user_001")
+    info2 = cache.lookup("user_001_s2")
+    assert info1["baseline_risk_tier"] == "高敏基线人群"
+    assert info2["age"] == 65
+    assert cache.hits == 1 and cache.misses == 1
+    assert cache.hit_rate_pct == 50.0
+
+    # CEP 10-min sustained anomaly escalation & 15-min cooldown suppression
+    cep = CepAlertTracker(window_sec=600, min_hits=2)
+    assert cep.record_and_check("user_001", 1000) == (False, 1)
+    assert cep.record_and_check("user_001", 1300) == (True, 2)
+    assert cep.record_and_check("user_001", 2500) == (False, 1)
+
+    sup = AlertSuppressor(cooldown_sec=900)
+    assert sup.allow("user_001", "CRITICAL_CEP", 1000) is True
+    assert sup.allow("user_001", "CRITICAL_CEP", 1200) is False
+    assert sup.allow("user_001", "CRITICAL_CEP", 2000) is True
+    assert sup.suppressed_count == 1
+
+    # End-to-end stream: 3 high-risk events for user_001 within 6 minutes -> 2nd & 3rd escalate to CRITICAL_CEP, 3rd suppressed
+    evs = [
+        {"user_id": "user_001", "date_recorded": "2026-06-01", "region": "亚洲", "device_model": "WatchX", "sleep_score": 40, "heart_rate_mean_bpm": 68, "spo2_mean_pct": 94, "spo2_min_pct": 89, "apnea_risk_score": 45, "stress_score": 70, "snore_events": 4, "insomnia_flag": 1, "event_time": f"2026-06-01 22:0{i}:00", "event_id": f"e{i}"}
+        for i in range(3)
+    ]
+    res = process_realtime_dw_stream(evs, user_dim_records={"user_001": {"age": "65", "gender": "male", "bmi": "30.2"}})
+    assert res["raw_alert_candidates"] == 3
+    assert res["cep_critical_count"] == 2
+    assert res["alerts_suppressed"] == 1
+    assert res["alert_count"] == 2  # 1 WARNING + 1 CRITICAL_CEP (2nd CRITICAL_CEP suppressed)
+    assert res["lookup_cache_hit_rate_pct"] > 0
 
 
 def test_clickhouse_sink_batching_avoids_too_many_parts():

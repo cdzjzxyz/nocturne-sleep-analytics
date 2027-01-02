@@ -25,7 +25,8 @@
         <svg v-else-if="item.id === 's2'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
         <svg v-else-if="item.id === 's3'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
         <svg v-else-if="item.id === 's4'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-        <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <svg v-else-if="item.id === 's5'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
         <span class="nav-label">{{ item.label }}</span>
       </router-link>
     </div>
@@ -70,7 +71,8 @@ const menuItems = [
   { id: 's2', path: '/screen2', label: '个人画像' },
   { id: 's3', path: '/screen3', label: '因子关联' },
   { id: 's4', path: '/screen4', label: '诊断预测' },
-  { id: 's5', path: '/screen5', label: '极速检索' }
+  { id: 's5', path: '/screen5', label: '极速检索' },
+  { id: 's6', path: '/screen6', label: '实时监控' }
 ]
 
 function handleLogout() {
@@ -248,9 +250,10 @@ onMounted(async () => {
     align-items: center;
     gap: 2px;
     min-height: 46px;
-    padding: 4px 2px;
-    font-size: 10.5px;
+    padding: 4px 1px;
+    font-size: 9.5px;
+    min-width: 0;
   }
-  .nav-item svg { width: 16px; height: 16px; }
+  .nav-item svg { width: 15px; height: 15px; }
 }
 </style>

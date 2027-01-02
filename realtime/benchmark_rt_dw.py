@@ -78,11 +78,24 @@ def build_benchmark_stream(
 
 def run_benchmark(csv_path: Path = DEFAULT_CSV, scale: int = 5, batch_size: int = 500) -> dict[str, Any]:
     t_gen0 = time.perf_counter()
+    with csv_path.open("r", encoding="utf-8", newline="") as f:
+        dim_records = {
+            r["user_id"].strip(): {"age": r.get("age"), "gender": r.get("gender"), "bmi": r.get("bmi")}
+            for r in csv.DictReader(f)
+        }
     stream = build_benchmark_stream(csv_path, scale=scale)
     gen_sec = round(time.perf_counter() - t_gen0, 3)
 
     t0 = time.perf_counter()
-    res = process_realtime_dw_stream(stream, window_minutes=5, max_out_of_order_sec=5)
+    res = process_realtime_dw_stream(
+        stream,
+        window_minutes=5,
+        max_out_of_order_sec=5,
+        user_dim_records=dim_records,
+        cep_window_sec=600,
+        cep_min_hits=2,
+        alert_cooldown_sec=900,
+    )
     elapsed_sec = max(time.perf_counter() - t0, 1e-6)
 
     # Simulate ClickHouse micro-batching to measure batch consolidation factor
@@ -106,6 +119,9 @@ def run_benchmark(csv_path: Path = DEFAULT_CSV, scale: int = 5, batch_size: int 
     throughput = round(res["total_in"] / elapsed_sec, 1)
     avg_latency_ms = round((elapsed_sec * 1000.0) / max(1, res["total_in"]), 4)
     return {
+        "engine": "python_reference_pipeline",
+        "engine_note": "单机 Python 参考流算子压测（镜像 Flink 1.19 Watermark/CEP/Lookup Join 语义）；集群吞吐需在 Kafka+Flink+ClickHouse 容器环境实测",
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
         "scale_factor": scale,
         "stream_build_seconds": gen_sec,
         "total_events_in": res["total_in"],
@@ -113,8 +129,16 @@ def run_benchmark(csv_path: Path = DEFAULT_CSV, scale: int = 5, batch_size: int 
         "duplicate_events_dropped": res["duplicate_dropped"],
         "dlq_dirty_intercepted": res["dlq_dirty_count"],
         "dlq_late_intercepted": res["dlq_late_count"],
+        "dlq_reason_counts": res["dlq_reason_counts"],
         "dws_5min_windows_emitted": res["dws_window_count"],
+        "raw_alert_candidates": res["raw_alert_candidates"],
+        "cep_critical_alerts": res["cep_critical_count"],
+        "alerts_suppressed": res["alerts_suppressed"],
         "ads_high_risk_alerts": res["alert_count"],
+        "lookup_cache_hits": res["lookup_cache_hits"],
+        "lookup_cache_misses": res["lookup_cache_misses"],
+        "lookup_cache_hit_rate_pct": res["lookup_cache_hit_rate_pct"],
+        "dws_sample_windows": res["dws_windows"][:30],
         "processing_seconds": round(elapsed_sec, 3),
         "throughput_events_per_sec": throughput,
         "avg_per_event_latency_ms": avg_latency_ms,
