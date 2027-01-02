@@ -84,7 +84,7 @@ graph TD
    - 性别 / 年龄 / BMI 筛选器直连 MySQL `dwd_sleep_detail` 执行参数化 SQL 实时计算 10×10 皮尔逊相关矩阵、温度分桶效率、睡前运动潜伏期及 **2D 温湿度舒适区聚合**；气泡图采用确定性哈希均匀抽样覆盖完整呼吸暂停风险区间。
 4. **Tool Calling + SSE 流式 AI 诊断助手**：
    - [AiAssistantServiceImpl.java](sleep-dashboard-backend/src/main/java/com/sleepdashboard/ai/service/impl/AiAssistantServiceImpl.java) 注册 3 个真实工具：`get_cohort_sleep_overview`（全量人群/聚类/模型指标，支持 `root` 管理员）、`get_user_sleep_profile`（按 `user_id` 查询个人真实画像）、`predict_sleep_score_pmml`（实时调用 JPMML 推理）。
-   - 支持最多 3 轮 Function Calling 熔断、`POST /api/ai/chat/stream` SSE 流式推送（含工具调用耗时追踪胶囊）及无 `DEEPSEEK_API_KEY` 时的本地真实工具路由降级。
+   - 支持最多 3 轮 Function Calling 熔断、`POST /api/ai/chat/stream` 端到端真 SSE 流式推送（工具调用耗时胶囊实时上屏 + 完整 GFM Markdown 表格/标题渲染）及无 `LLM_API_KEY`（兼容 `DEEPSEEK_API_KEY`）时的本地真实工具路由降级。
 5. **交互式高危筛查与 ES 联动（屏 5）**：
    - 支持自定义低分 / 低血氧 / 高呼吸暂停阈值，点击告警记录直达该用户电子睡眠档案，支持一键将阈值下推至 Elasticsearch 全库检索与 UTF-8 CSV 导出。
 6. **生产级安全与前端规范**：
@@ -154,8 +154,8 @@ Get-Content -Path "create_mysql_tables.sql" -Raw -Encoding utf8 | docker exec -i
 
 ### 步骤三：启动 Spring Boot 后端 (:8888) 与 Vue 3 前端
 ```bash
-# 可选：配置环境变量启用在线 DeepSeek Function Calling（不配则自动走本地工具路由）
-# set DEEPSEEK_API_KEY=your_api_key
+# 可选：在根目录复制 .env.example 为 .env 并填入 LLM_API_KEY / LLM_BASE_URL / LLM_MODEL（与 FinSight-Agent 及 DEEPSEEK_* 通用）
+# 未配置时自动走本地真实 MySQL + PMML 工具路由
 cd sleep-dashboard-backend
 mvn spring-boot:run
 ```
@@ -172,7 +172,7 @@ npm run dev
 ## 5. 自动化测试与 CI
 
 ```bash
-# 后端安全与真实 PMML 推理单测（3/3 通过）
+# 后端安全、PMML 推理与真 SSE 流式聚合单测（5/5 通过）
 cd sleep-dashboard-backend && mvn test
 
 # 前端生产构建验证
