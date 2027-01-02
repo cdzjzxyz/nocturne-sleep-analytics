@@ -207,7 +207,7 @@ pytest hbase/test_hbase_design.py -v
 
 升级为完整分层**实时数仓（ODS → DWD → DWS → ADS + DLQ）**（独立启停不干扰离线栈，详见 [realtime/README.md](realtime/README.md)）：
 - `docker/docker-compose.realtime.yml`：编排 **Kafka 3.8 KRaft**（自动初始化 `sleep_events` / `dwd_sleep_detail` / `dwd_sleep_dlq` / `dws_sleep_region_5m` / `sleep_alerts` 3 分区 Topic）+ **Flink 1.19** + **ClickHouse 24.8**（自动加载 `realtime/sql/clickhouse_realtime_dw.sql`）；
-- `realtime/flink_sleep_job.py`：PyFlink Table API / SQL 多路实时数仓作业，开启 `30s EXACTLY_ONCE` Checkpoint、`5s` Event-Time **Watermark**、`source.idle-timeout=30s`（防空闲分区阻塞 Watermark）与 `state.ttl=1h`；DWD 层完成物理边界校验并分流脏数据至 `dwd_sleep_dlq`，DWS 层输出 5 分钟滚动窗口 `(region × device_model)` 聚合（含去重 UV 与高危率），ADS 层输出分级高危告警；
+- `realtime/flink_sleep_job.py`：PyFlink 1.19 Table API / SQL 多路实时数仓作业，开启 `30s EXACTLY_ONCE` Checkpoint（`RETAIN_ON_CANCELLATION` / `min-pause=10s`）、Kafka Source `read_committed` + Sink `exactly-once` 2PC 事务、`5s` Event-Time **Watermark**、`source.idle-timeout=30s`、`state.ttl=1h`，内置 **JDBC `dim_user_profile` Temporal Lookup Join**（`PARTIAL` LRU 缓存）与 **`MATCH_RECOGNIZE` CEP**（10 分钟连续 ≥2 次高危升级 `CRITICAL_CEP` 至 `sleep_cep_alerts`）；
 - `realtime/clickhouse_sink.py` + `realtime/sql/clickhouse_realtime_dw.sql`：按 `batch_size=500 / 2s` 微批 `JSONEachRow` 写入 ClickHouse `sleep_rt.rt_dwd_sleep_detail`（`ReplacingMergeTree + 90D TTL`）、`rt_dwd_sleep_cep_alerts`（CEP 重症升级明细）、`rt_dws_sleep_region_5m` 与 `rt_dwd_sleep_dlq`，并由物化视图 `mv_rt_dwd_to_ads` 自动增量物化小时级实时看板表 `rt_ads_region_realtime_kpi`（`AggregatingMergeTree`）；
 - `realtime/core.py`（CEP / 告警防风暴 / Lookup Join）：
   - **`UserDimensionLookupCache`**：有界 LRU 维表缓存（Lookup Join），缓存命中率实测 **`97.9%`**（`93,169` hits / `2,000` misses）；

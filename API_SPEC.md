@@ -144,7 +144,7 @@ SSE 流式推送接口（`Content-Type: text/event-stream`），请求体同 `/a
 ## 八、屏 6：实时数仓流监测 (`/api/realtime`)
 
 ### `GET /api/realtime/overview`
-读取 `realtime/benchmark_report.json`（可通过环境变量 `REALTIME_BENCHMARK_PATH` 覆盖），并对 ClickHouse（`CLICKHOUSE_PING_URL`，默认 `http://localhost:8123/ping`）执行 `200ms` 快速存活探测。
+读取 `realtime/benchmark_report.json`（可通过环境变量 `REALTIME_BENCHMARK_PATH` 覆盖），并对 ClickHouse（`CLICKHOUSE_PING_URL`，默认 `http://localhost:8123/ping`）执行 `200ms` 存活探测。当 ClickHouse 在线且 `sleep_rt.rt_dws_sleep_region_5m` 非空时自动以 `500ms` 超时直查实时窗口、CEP 计数与 DLQ 分布（`data_source_mode: "clickhouse_live"`），否则透明回退快照（`clickhouse_reachable_with_snapshot` / `reference_snapshot`）。
 
 响应 `data` 字段说明（`engine` 诚实标注参考算子来源，未找到报告文件时返回 `report_loaded: false` 的安全默认值）：
 ```json

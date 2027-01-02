@@ -23,7 +23,7 @@ import argparse
 def build_realtime_dw_sql(bootstrap_servers: str = "kafka:29092") -> dict[str, list[str]]:
     """Return all Flink 1.19 SQL DDL statements and layered INSERT DML statements for verification & execution."""
     ddls = [
-        # 1. ODS Source: raw wearable telemetry stream from Kafka
+        # 1. ODS Source: raw wearable telemetry stream from Kafka (with PROCTIME for temporal Lookup Join)
         f"""
         CREATE TABLE ods_sleep_events (
             event_id            STRING,
@@ -40,16 +40,39 @@ def build_realtime_dw_sql(bootstrap_servers: str = "kafka:29092") -> dict[str, l
             snore_events        INT,
             insomnia_flag       INT,
             event_time          TIMESTAMP(0),
+            proc_time AS PROCTIME(),
             WATERMARK FOR event_time AS event_time - INTERVAL '5' SECOND
         ) WITH (
             'connector' = 'kafka',
             'topic' = 'sleep_events',
             'properties.bootstrap.servers' = '{bootstrap_servers}',
             'properties.group.id' = 'nocturne-flink-rt-dw',
+            'properties.isolation.level' = 'read_committed',
             'scan.startup.mode' = 'latest-offset',
             'format' = 'json',
             'json.timestamp-format.standard' = 'SQL',
             'json.ignore-parse-errors' = 'true'
+        )
+        """,
+        # 1b. Dimension Table for Temporal Lookup Join (MySQL + PARTIAL LRU Cache)
+        """
+        CREATE TABLE dim_user_profile (
+            user_id            STRING,
+            age                INT,
+            gender             STRING,
+            bmi                DOUBLE,
+            baseline_risk_tier STRING,
+            PRIMARY KEY (user_id) NOT ENFORCED
+        ) WITH (
+            'connector' = 'jdbc',
+            'url' = 'jdbc:mysql://mysql:3306/sleep_dashboard?useSSL=false&serverTimezone=UTC',
+            'table-name' = 'dim_user_profile',
+            'username' = '${MYSQL_USER}',
+            'password' = '${MYSQL_PASSWORD}',
+            'lookup.cache' = 'PARTIAL',
+            'lookup.partial-cache.max-rows' = '10000',
+            'lookup.partial-cache.expire-after-write' = '10 min',
+            'lookup.max-retries' = '3'
         )
         """,
         # 2. DWD Sink: cleaned, boundary-validated, enriched detail stream -> ClickHouse rt_dwd_sleep_detail
@@ -69,13 +92,16 @@ def build_realtime_dw_sql(bootstrap_servers: str = "kafka:29092") -> dict[str, l
             snore_events        INT,
             insomnia_flag       INT,
             is_high_risk        INT,
+            baseline_risk_tier  STRING,
             event_time          TIMESTAMP(0)
         ) WITH (
             'connector' = 'kafka',
             'topic' = 'dwd_sleep_detail',
             'properties.bootstrap.servers' = '{bootstrap_servers}',
             'format' = 'json',
-            'json.timestamp-format.standard' = 'SQL'
+            'json.timestamp-format.standard' = 'SQL',
+            'sink.delivery-guarantee' = 'exactly-once',
+            'sink.transactional-id-prefix' = 'nocturne-dwd-tx'
         )
         """,
         # 3. DLQ Sink: physical-boundary violations & malformed records -> ClickHouse rt_dwd_sleep_dlq
@@ -140,7 +166,7 @@ def build_realtime_dw_sql(bootstrap_servers: str = "kafka:29092") -> dict[str, l
             'json.timestamp-format.standard' = 'SQL'
         )
         """,
-        # 6. ADS Sink: tiered high-risk alerts -> MySQL rt_sleep_alert via idempotent sink
+        # 6. ADS Sink: tiered high-risk alerts -> MySQL rt_sleep_alert via idempotent sink (2PC exactly-once)
         f"""
         CREATE TABLE sleep_alerts (
             user_id           STRING,
@@ -158,52 +184,79 @@ def build_realtime_dw_sql(bootstrap_servers: str = "kafka:29092") -> dict[str, l
             'topic' = 'sleep_alerts',
             'properties.bootstrap.servers' = '{bootstrap_servers}',
             'format' = 'json',
-            'json.timestamp-format.standard' = 'SQL'
+            'json.timestamp-format.standard' = 'SQL',
+            'sink.delivery-guarantee' = 'exactly-once',
+            'sink.transactional-id-prefix' = 'nocturne-alerts-tx'
         )
         """,
-        # Reusable cleaned DWD temporary view (preserves event_time watermark for downstream TUMBLE)
+        # 7. ADS CEP Sink: MATCH_RECOGNIZE sustained-anomaly critical alerts -> ClickHouse rt_dwd_sleep_cep_alerts
+        f"""
+        CREATE TABLE sleep_cep_alerts (
+            user_id            STRING,
+            region             STRING,
+            device_model       STRING,
+            first_event_time   TIMESTAMP(0),
+            trigger_event_time TIMESTAMP(0),
+            hit_count          BIGINT,
+            min_spo2_pct       DOUBLE,
+            max_apnea_risk     INT,
+            alert_level        STRING
+        ) WITH (
+            'connector' = 'kafka',
+            'topic' = 'sleep_cep_alerts',
+            'properties.bootstrap.servers' = '{bootstrap_servers}',
+            'format' = 'json',
+            'json.timestamp-format.standard' = 'SQL',
+            'sink.delivery-guarantee' = 'exactly-once',
+            'sink.transactional-id-prefix' = 'nocturne-cep-tx'
+        )
+        """,
+        # Reusable cleaned & Lookup-enriched DWD temporary view (preserves event_time watermark for TUMBLE/CEP)
         """
         CREATE TEMPORARY VIEW v_dwd_valid_sleep AS
         SELECT
-            COALESCE(event_id, MD5(CONCAT_WS('|', user_id, CAST(event_time AS STRING), COALESCE(device_model, 'Unknown')))) AS event_id,
-            user_id,
-            date_recorded,
-            COALESCE(region, '其他') AS region,
-            COALESCE(device_model, 'Unknown') AS device_model,
-            sleep_score,
-            heart_rate_mean_bpm,
-            spo2_mean_pct,
-            spo2_min_pct,
-            apnea_risk_score,
-            stress_score,
-            COALESCE(snore_events, 0) AS snore_events,
-            COALESCE(insomnia_flag, 0) AS insomnia_flag,
+            COALESCE(ods.event_id, MD5(CONCAT_WS('|', ods.user_id, CAST(ods.event_time AS STRING), COALESCE(ods.device_model, 'Unknown')))) AS event_id,
+            ods.user_id,
+            ods.date_recorded,
+            COALESCE(ods.region, '其他') AS region,
+            COALESCE(ods.device_model, 'Unknown') AS device_model,
+            ods.sleep_score,
+            ods.heart_rate_mean_bpm,
+            ods.spo2_mean_pct,
+            ods.spo2_min_pct,
+            ods.apnea_risk_score,
+            ods.stress_score,
+            COALESCE(ods.snore_events, 0) AS snore_events,
+            COALESCE(ods.insomnia_flag, 0) AS insomnia_flag,
             CASE
-                WHEN spo2_min_pct < 93.0 OR apnea_risk_score >= 30 OR sleep_score < 50 THEN 1
+                WHEN ods.spo2_min_pct < 93.0 OR ods.apnea_risk_score >= 30 OR ods.sleep_score < 50 THEN 1
                 ELSE 0
             END AS is_high_risk,
-            event_time
-        FROM ods_sleep_events
-        WHERE user_id IS NOT NULL
-          AND TRIM(user_id) <> ''
-          AND sleep_score BETWEEN 0 AND 100
-          AND heart_rate_mean_bpm BETWEEN 30.0 AND 220.0
-          AND spo2_min_pct BETWEEN 70.0 AND 100.0
-          AND spo2_mean_pct BETWEEN 70.0 AND 100.0
-          AND apnea_risk_score BETWEEN 0 AND 100
-          AND stress_score BETWEEN 0 AND 100
+            COALESCE(dim.baseline_risk_tier, '普通人群') AS baseline_risk_tier,
+            ods.event_time
+        FROM ods_sleep_events AS ods
+        LEFT JOIN dim_user_profile FOR SYSTEM_TIME AS OF ods.proc_time AS dim
+          ON ods.user_id = dim.user_id
+        WHERE ods.user_id IS NOT NULL
+          AND TRIM(ods.user_id) <> ''
+          AND ods.sleep_score BETWEEN 0 AND 100
+          AND ods.heart_rate_mean_bpm BETWEEN 30.0 AND 220.0
+          AND ods.spo2_min_pct BETWEEN 70.0 AND 100.0
+          AND ods.spo2_mean_pct BETWEEN 70.0 AND 100.0
+          AND ods.apnea_risk_score BETWEEN 0 AND 100
+          AND ods.stress_score BETWEEN 0 AND 100
         """,
     ]
 
     dmls = [
-        # Branch 1 (ODS -> DWD): Persist validated detail stream
+        # Branch 1 (ODS -> DWD): Persist validated & Lookup-enriched detail stream
         """
         INSERT INTO dwd_sleep_detail
         SELECT
             event_id, user_id, date_recorded, region, device_model,
             sleep_score, heart_rate_mean_bpm, spo2_mean_pct, spo2_min_pct,
             apnea_risk_score, stress_score, snore_events, insomnia_flag,
-            is_high_risk, event_time
+            is_high_risk, baseline_risk_tier, event_time
         FROM v_dwd_valid_sleep
         """,
         # Branch 2 (ODS -> DLQ): Side-route invalid / out-of-bounds dirty telemetry for DQ audit
@@ -303,6 +356,38 @@ def build_realtime_dw_sql(bootstrap_servers: str = "kafka:29092") -> dict[str, l
         FROM v_dwd_valid_sleep
         WHERE is_high_risk = 1
         """,
+        # Branch 6 (DWD -> ADS CEP): Flink SQL MATCH_RECOGNIZE (>=2 high-risk events within 10 min -> CRITICAL_CEP)
+        """
+        INSERT INTO sleep_cep_alerts
+        SELECT
+            user_id,
+            region,
+            device_model,
+            first_event_time,
+            trigger_event_time,
+            hit_count,
+            min_spo2_pct,
+            max_apnea_risk,
+            'CRITICAL_CEP' AS alert_level
+        FROM v_dwd_valid_sleep
+        MATCH_RECOGNIZE (
+            PARTITION BY user_id
+            ORDER BY event_time
+            MEASURES
+                FIRST(HIGH.region) AS region,
+                FIRST(HIGH.device_model) AS device_model,
+                FIRST(HIGH.event_time) AS first_event_time,
+                LAST(HIGH.event_time) AS trigger_event_time,
+                COUNT(HIGH.event_id) AS hit_count,
+                MIN(HIGH.spo2_min_pct) AS min_spo2_pct,
+                MAX(HIGH.apnea_risk_score) AS max_apnea_risk
+            ONE ROW PER MATCH
+            AFTER MATCH SKIP PAST LAST ROW
+            PATTERN (HIGH{2,}) WITHIN INTERVAL '10' MINUTE
+            DEFINE
+                HIGH AS HIGH.is_high_risk = 1
+        )
+        """,
     ]
     return {"ddls": ddls, "dmls": dmls}
 
@@ -313,10 +398,14 @@ def build_and_execute_job(bootstrap_servers: str) -> None:
     env_settings = EnvironmentSettings.in_streaming_mode()
     t_env = TableEnvironment.create(env_settings)
 
-    # Production Flink streaming configs: EXACTLY_ONCE checkpoint, idle-partition watermark advance, state TTL
+    # Production Flink streaming configs: EXACTLY_ONCE 2PC checkpointing, idle-partition watermark advance, state TTL
     cfg = t_env.get_config()
     cfg.set("execution.checkpointing.interval", "30s")
     cfg.set("execution.checkpointing.mode", "EXACTLY_ONCE")
+    cfg.set("execution.checkpointing.min-pause", "10s")
+    cfg.set("execution.checkpointing.timeout", "120s")
+    cfg.set("execution.checkpointing.max-concurrent-checkpoints", "1")
+    cfg.set("execution.checkpointing.externalized-checkpoint-retention", "RETAIN_ON_CANCELLATION")
     cfg.set("table.exec.source.idle-timeout", "30s")
     cfg.set("table.exec.state.ttl", "1h")
     cfg.set("parallelism.default", "2")

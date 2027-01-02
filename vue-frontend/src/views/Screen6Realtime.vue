@@ -14,9 +14,17 @@
           <span>{{ engineLabel }}</span>
         </span>
         <span class="status-pill" :title="`探活目标: ${data.clickhouse_probe_target || 'localhost:8123'}`">
-          <span class="status-dot" :class="data.clickhouse_connected ? 'dot-teal' : 'dot-muted'"></span>
-          <span>{{ data.clickhouse_connected ? 'ClickHouse 在线' : 'ClickHouse 离线 · 快照模式' }}</span>
+          <span class="status-dot" :class="data.data_source_mode === 'clickhouse_live' ? 'dot-teal' : (data.clickhouse_connected ? 'dot-amber' : 'dot-muted')"></span>
+          <span>{{ chStatusLabel }}</span>
         </span>
+        <button
+          :class="['btn-secondary rt-refresh-btn', { 'rt-poll-active': autoPoll }]"
+          @click="toggleAutoPoll"
+          title="每 10 秒自动轮询 /api/realtime/overview"
+        >
+          <span class="status-dot" :class="autoPoll ? 'dot-teal' : 'dot-muted'"></span>
+          <span>{{ autoPoll ? '轮询中 10s' : '自动刷新' }}</span>
+        </button>
         <button class="btn-secondary rt-refresh-btn" :disabled="loading" @click="loadOverview">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" :class="{ spin: loading }">
             <polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
@@ -177,7 +185,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import KpiCard from '../components/KpiCard.vue'
 import PanelCard from '../components/PanelCard.vue'
 import EChart from '../components/EChart.vue'
@@ -186,6 +194,8 @@ import { baseGrid, baseTooltip, categoryAxis, valueAxis, baseLegend } from '../s
 
 const loading = ref(true)
 const errorMsg = ref('')
+const autoPoll = ref(false)
+let pollTimer = null
 const data = ref({
   engine: 'python_reference_pipeline',
   clickhouse_connected: false,
@@ -218,11 +228,17 @@ const DLQ_LABEL_MAP = {
   sleep_score_out_of_bounds: '睡眠分越界'
 }
 
-const engineLabel = computed(() =>
-  data.value.engine === 'python_reference_pipeline'
-    ? 'Python 参考流算子基线'
-    : (data.value.engine || '未知引擎')
-)
+const engineLabel = computed(() => {
+  if (data.value.engine === 'clickhouse_live_stream') return 'ClickHouse 实时直查'
+  if (data.value.engine === 'python_reference_pipeline') return 'Python 参考流算子基线'
+  return data.value.engine || '未知引擎'
+})
+
+const chStatusLabel = computed(() => {
+  if (data.value.data_source_mode === 'clickhouse_live') return 'ClickHouse 实时在线'
+  if (data.value.clickhouse_connected) return 'ClickHouse 在线 · 快照回退'
+  return 'ClickHouse 离线 · 快照模式'
+})
 
 const hitRateDisplay = computed(() => {
   const v = Number(data.value.lookup_cache_hit_rate_pct)
@@ -418,7 +434,25 @@ async function loadOverview() {
   }
 }
 
+function toggleAutoPoll() {
+  autoPoll.value = !autoPoll.value
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+  if (autoPoll.value) {
+    loadOverview()
+    pollTimer = setInterval(loadOverview, 10000)
+  }
+}
+
 onMounted(loadOverview)
+onBeforeUnmount(() => {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+})
 </script>
 
 <style scoped>
@@ -484,6 +518,7 @@ onMounted(loadOverview)
   gap: 6px;
 }
 .rt-refresh-btn svg { width: 13px; height: 13px; }
+.rt-poll-active { border-color: rgba(52, 211, 153, 0.35); color: var(--text-primary); }
 .spin { animation: rt-spin 0.8s linear infinite; }
 @keyframes rt-spin { to { transform: rotate(360deg); } }
 
