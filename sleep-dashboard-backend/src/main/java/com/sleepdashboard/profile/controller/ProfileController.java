@@ -172,18 +172,25 @@ public class ProfileController {
             Map<String, String> advice = new HashMap<>();
             advice.put("tag", "深睡眠缺失");
             advice.put("level", "info");
-            advice.put("title", "核心体温调节调节建议");
+            advice.put("title", "核心体温调节建议");
             advice.put("content", "您的深睡眠占比（" + deep + "%）略低于标准水平。推荐将卧室夜间空调温度调低至 20℃，使机体核心温度顺利下降，从而加速诱发深睡眠。");
             adviceList.add(advice);
         }
 
-        // 默认补充一条日常关怀
+        // 默认补充一条日常关怀或综合调理建议（与顶部临床画像结论口径保持一致）
         if (adviceList.isEmpty()) {
             Map<String, String> advice = new HashMap<>();
-            advice.put("tag", "日常关怀");
-            advice.put("level", "success");
-            advice.put("title", "保持现有的作息节律");
-            advice.put("content", "您的各项生理指征表现优秀。继续坚持规律的就寝时间，睡前减少咖啡因与酒精依赖，是长期保持活力的基础。");
+            if (score >= 75) {
+                advice.put("tag", "日常关怀");
+                advice.put("level", "success");
+                advice.put("title", "保持现有的作息节律");
+                advice.put("content", "您的各项生理指征表现优秀。继续坚持规律的就寝时间，睡前减少咖啡因与酒精依赖，是长期保持活力的基础。");
+            } else {
+                advice.put("tag", "综合调理");
+                advice.put("level", "info");
+                advice.put("title", "稳步提升睡眠综合得分");
+                advice.put("content", "您的单项高危生理指标均在安全阈值内，但综合睡眠得分（" + String.format("%.1f", score) + " 分）仍有提升空间。建议固定每日就寝与起床时间、优化卧室暗光与温湿度环境，逐步改善深睡眠质量。");
+            }
             adviceList.add(advice);
         }
 

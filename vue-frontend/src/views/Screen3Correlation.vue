@@ -379,12 +379,16 @@ const topologyOption = computed(() => {
       type: 'graph',
       layout: 'force',
       draggable: true,
+      top: '14%',
+      bottom: '14%',
+      left: '12%',
+      right: '12%',
       nodes,
       links,
       force: {
-        repulsion: 220,
-        edgeLength: 95,
-        gravity: 0.12
+        repulsion: 145,
+        edgeLength: 72,
+        gravity: 0.24
       },
       emphasis: {
         focus: 'adjacency',
