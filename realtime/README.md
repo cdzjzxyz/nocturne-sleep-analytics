@@ -90,4 +90,7 @@ python realtime/clickhouse_sink.py --bootstrap-servers localhost:9092 --ch-url h
 
 # 终端 3：启动 MySQL 幂等高危告警 Sink
 python realtime/alert_sink.py --bootstrap-servers localhost:9092
+
+# 也可不启 Kafka/Flink，直接用参考流推送脚本持续写入 ClickHouse（配合 --max-batches 控制批次数，Ctrl+C 可随时停止）
+python realtime/live_ch_streamer.py --ch-url http://127.0.0.1:18123 --batch-size 120 --interval-sec 3.0 --max-batches 20
 ```

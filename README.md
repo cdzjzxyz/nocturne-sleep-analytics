@@ -29,6 +29,9 @@
 ### 5. Spark 3.5.6 分布式计算集群实况（1 Master + 2 ALIVE Workers）
 ![Nocturne Spark 3.5 分布式集群](docs/screenshots/nocturne-spark-cluster.png)
 
+### 6. 实时数仓流监测（ClickHouse 24.x 实时直查 · 全指标守恒自洽）
+![Nocturne 实时数仓流监测](docs/screenshots/nocturne-realtime-live.png)
+
 ---
 
 ## 1. 系统架构与数据流向
@@ -213,7 +216,7 @@ pytest hbase/test_hbase_design.py -v
   - **`UserDimensionLookupCache`**：有界 LRU 维表缓存（Lookup Join），缓存命中率实测 **`97.9%`**（`93,169` hits / `2,000` misses）；
   - **`CepAlertTracker`**：10 分钟滑动窗内连续 `>= 2` 次高危事件自动升级为 `CRITICAL_CEP`；
   - **`AlertSuppressor`**：`900s` 冷却防风暴抑制，从 `13,950` 条单点候选收敛出 `8,181` 条 CEP 升级与 `5,792` 条静默抑制，最终写入 ADS 高危告警 **`8,158`** 条；
-- `sleep-dashboard-backend/.../RealtimeController.java` + `vue-frontend/src/views/Screen6Realtime.vue`：新增 **`GET /api/realtime/overview`** 接口（200ms ClickHouse 存活探活）与 **实时监控** 看板（`/screen6`），可视化 KPI 带、CEP 收敛漏斗、DLQ 死信原因分布、DWS 5 分钟滚动窗口聚合对比与分页明细（注：已完成构建与单测/CI，尚未启 MySQL 做实机浏览器截图）；
+- `sleep-dashboard-backend/.../RealtimeController.java` + `vue-frontend/src/views/Screen6Realtime.vue`：新增 **`GET /api/realtime/overview`** 接口（默认对齐 `:18123` ClickHouse 探活与 Basic Auth 直查，`live_runtime_stats.json` 同步去重/LRU/EPS）与 **实时监控** 看板（`/screen6`），支持 `10s` 自动轮询，实测全指标守恒自洽（见上图 `nocturne-realtime-live.png`）；
 - `realtime/alert_sink.py` + `realtime/sql/rt_sleep_alert.sql`：高危告警按 MD5 `alert_id` 幂等 Upsert 写 MySQL `rt_sleep_alert`；
 - `realtime/benchmark_rt_dw.py`：**口径说明**——该脚本明确标注为 **`engine: python_reference_pipeline`**（单机 Python 参考流算子压测，镜像 Flink 1.19 Watermark/CEP/Lookup Join 语义，**不等于** Kafka+Flink 分布式集群真实吞吐）。实测注入 `102,875` 条事件：状态去重 `4,090` 条、DLQ 拦截脏数据 `2,055` 条（`spo2_out_of_bounds`）+ 超 Watermark 迟到 `1,561` 条（`late_behind_watermark`）、产出 `150` 个 5 分钟 DWS 窗口，ClickHouse 攒批将 9.5 万+ 写入合并为 `192` 次 HTTP 批写（`42.14 MB`），报告见 [realtime/benchmark_report.json](realtime/benchmark_report.json)。
 
