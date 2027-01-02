@@ -1,6 +1,7 @@
 package com.sleepdashboard;
 
 import com.auth0.jwt.interfaces.DecodedJWT;
+import com.sleepdashboard.ai.service.impl.AiAssistantServiceImpl;
 import com.sleepdashboard.auth.util.JwtUtil;
 import com.sleepdashboard.auth.util.PasswordUtil;
 import com.sleepdashboard.config.PmmlConfig;
@@ -62,6 +63,22 @@ class SecurityAndPmmlUnitTests {
         assertTrue(
                 lowResp.getPredictedSleepScore() > highResp.getPredictedSleepScore(),
                 "Lower stress should predict a higher sleep score than high stress"
+        );
+    }
+
+    @Test
+    void testOpenAiCompatibleLlmUrlNormalization() {
+        assertEquals(
+                "https://api.deepseek.com/chat/completions",
+                AiAssistantServiceImpl.normalizeChatCompletionsUrl("https://api.deepseek.com")
+        );
+        assertEquals(
+                "https://api.siliconflow.cn/v1/chat/completions",
+                AiAssistantServiceImpl.normalizeChatCompletionsUrl("https://api.siliconflow.cn/v1/")
+        );
+        assertEquals(
+                "https://api.deepseek.com/chat/completions",
+                AiAssistantServiceImpl.normalizeChatCompletionsUrl("https://api.deepseek.com/chat/completions")
         );
     }
 
