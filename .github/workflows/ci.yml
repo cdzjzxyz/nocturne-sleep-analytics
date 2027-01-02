@@ -22,6 +22,22 @@ jobs:
       - name: Run Spring Boot unit & PMML tests
         run: mvn -B test
 
+  bigdata-python-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pytest
+        run: pip install pytest
+      - name: Run Realtime / Orchestration / OLAP / HBase offline unit tests
+        run: |
+          pytest realtime/test_realtime_logic.py \
+                 orchestration/test_orchestration.py \
+                 olap/test_olap_schema.py \
+                 hbase/test_hbase_design.py -v
+
   frontend-build:
     runs-on: ubuntu-latest
     defaults:

@@ -18,7 +18,7 @@ services:
     volumes:
       - ../orchestration/dags:/opt/airflow/dags:ro
       - ../orchestration:/opt/airflow/orchestration:ro
-      - ../smartwatch_sleep_dataset.csv:/opt/airflow/data/smartwatch_sleep_dataset.csv:ro
+      - ../data/smartwatch_sleep_dataset.csv:/opt/airflow/data/smartwatch_sleep_dataset.csv:ro
       - ../spark-apps:/opt/spark-apps
       - ../sleep-dashboard-backend:/opt/backend
       - /var/run/docker.sock:/var/run/docker.sock

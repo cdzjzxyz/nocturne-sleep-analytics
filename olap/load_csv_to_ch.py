@@ -70,7 +70,7 @@ def main() -> None:
     parser.add_argument(
         "--csv",
         type=Path,
-        default=Path(__file__).resolve().parent.parent / "smartwatch_sleep_dataset.csv",
+        default=Path(__file__).resolve().parent.parent / "data" / "smartwatch_sleep_dataset.csv",
     )
     parser.add_argument(
         "--url",

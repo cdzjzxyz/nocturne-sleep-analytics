@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart LR
-    CSV["smartwatch_sleep_dataset.csv<br/>模拟可穿戴手环上报"] --> PROD["producer.py<br/>JSON Telemetry"]
+    CSV["data/smartwatch_sleep_dataset.csv<br/>模拟可穿戴手环上报"] --> PROD["producer.py<br/>JSON Telemetry"]
     PROD --> K1[("Kafka Topic<br/>sleep_events (3 分区)")]
     K1 --> FLINK["Flink 1.19 SQL / PyFlink<br/>Event-Time Watermark (5s) + 30s Checkpoint"]
     FLINK -->|"spo2<93 / apnea≥30 / score<50"| K2[("Kafka Topic<br/>sleep_alerts")]

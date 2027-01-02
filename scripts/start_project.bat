@@ -8,8 +8,9 @@ echo.
 echo Launching start_project.ps1 in PowerShell...
 echo.
 
-:: Launch start_project.ps1 and bypass ExecutionPolicy limits
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0start_project.ps1"
+:: Launch start_project.ps1 from repository root and bypass ExecutionPolicy limits
+cd /d "%~dp0.."
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\start_project.ps1"
 
 echo.
 echo ============================================================
