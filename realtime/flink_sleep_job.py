@@ -383,7 +383,7 @@ def build_realtime_dw_sql(bootstrap_servers: str = "kafka:29092") -> dict[str, l
                 MAX(HIGH.apnea_risk_score) AS max_apnea_risk
             ONE ROW PER MATCH
             AFTER MATCH SKIP PAST LAST ROW
-            PATTERN (HIGH{2,}) WITHIN INTERVAL '10' MINUTE
+            PATTERN (HIGH{2}) WITHIN INTERVAL '10' MINUTE
             DEFINE
                 HIGH AS HIGH.is_high_risk = 1
         )
