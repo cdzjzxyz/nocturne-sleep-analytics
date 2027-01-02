@@ -17,11 +17,17 @@
 ### 1. 总体睡眠健康大屏（真实全量基线 19,962 条）
 ![Nocturne 总体睡眠健康大屏](docs/screenshots/nocturne-overview.png)
 
-### 2. PMML 实时评分预测、因子敏感度曲线与 3D PCA 聚类
+### 2. 真实 SQL 人群切片与 10×10 因子关联热力图（屏 3）
+![Nocturne 因子关联分析](docs/screenshots/nocturne-correlation.png)
+
+### 3. PMML 实时评分预测、因子敏感度曲线与 3D PCA 聚类
 ![Nocturne 智能预测与 3D PCA 聚类](docs/screenshots/nocturne-prediction.png)
 
-### 3. Tool Calling + SSE 流式 AI 睡眠诊断抽屉
+### 4. Tool Calling + SSE 流式 AI 睡眠诊断抽屉
 ![Nocturne AI 智能诊断助手](docs/screenshots/nocturne-ai-drawer.png)
+
+### 5. Spark 3.5.6 分布式计算集群实况（1 Master + 2 ALIVE Workers）
+![Nocturne Spark 3.5 分布式集群](docs/screenshots/nocturne-spark-cluster.png)
 
 ---
 
