@@ -34,7 +34,7 @@ def test_rowkey_roundtrip_and_reverse_date_order():
 
 
 def test_salting_balances_real_users_across_8_regions():
-    csv_path = ROOT / "smartwatch_sleep_dataset.csv"
+    csv_path = ROOT / "data" / "smartwatch_sleep_dataset.csv"
     users = set()
     with csv_path.open("r", encoding="utf-8", newline="") as f:
         for row in csv.DictReader(f):
@@ -54,7 +54,7 @@ def test_schema_hbase_has_presplits_and_3_column_families():
 
 
 def test_csv_row_maps_to_all_three_column_families():
-    csv_path = ROOT / "smartwatch_sleep_dataset.csv"
+    csv_path = ROOT / "data" / "smartwatch_sleep_dataset.csv"
     with csv_path.open("r", encoding="utf-8", newline="") as f:
         first_row = next(csv.DictReader(f))
     rk, cells = row_to_hbase_mutation(first_row)

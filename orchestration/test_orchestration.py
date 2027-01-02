@@ -69,7 +69,7 @@ def test_timing_report_covers_all_spark_steps():
 
 
 def test_real_dataset_passes_dq_dwd_gate():
-    csv_path = ROOT / "smartwatch_sleep_dataset.csv"
+    csv_path = ROOT / "data" / "smartwatch_sleep_dataset.csv"
     assert csv_path.exists()
     dq = run_csv_dq_check(csv_path, min_rows=19000)
     assert dq["passed"] is True, f"DQ failed: {dq}"

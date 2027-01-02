@@ -168,7 +168,7 @@ services:
       - ./spark-conf/core-site.xml:/opt/bitnami/spark/conf/core-site.xml:ro
       - ../spark-apps:/opt/spark-apps
       # 将 CSV 数据文件目录挂载进去，Spark 脚本用 /opt/spark-data/smartwatch_sleep_dataset.csv 读取
-      - ..:/opt/spark-data:ro
+      - ../data:/opt/spark-data:ro
     ports:
       - "7077:7077"   # Spark Master 端口 (spark-submit --master spark://spark-master:7077)
       - "8080:8080"   # Spark Master Web UI
@@ -196,7 +196,7 @@ services:
       - ./spark-conf/hive-site.xml:/opt/bitnami/spark/conf/hive-site.xml:ro
       - ./spark-conf/core-site.xml:/opt/bitnami/spark/conf/core-site.xml:ro
       - ../spark-apps:/opt/spark-apps
-      - ..:/opt/spark-data:ro
+      - ../data:/opt/spark-data:ro
     ports:
       - "8081:8081"   # Spark Worker 1 Web UI
     depends_on:
@@ -223,7 +223,7 @@ services:
       - ./spark-conf/hive-site.xml:/opt/bitnami/spark/conf/hive-site.xml:ro
       - ./spark-conf/core-site.xml:/opt/bitnami/spark/conf/core-site.xml:ro
       - ../spark-apps:/opt/spark-apps
-      - ..:/opt/spark-data:ro
+      - ../data:/opt/spark-data:ro
     ports:
       - "8082:8081"   # Spark Worker 2 Web UI
     depends_on:

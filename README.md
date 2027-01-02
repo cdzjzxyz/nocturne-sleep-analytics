@@ -1,5 +1,6 @@
 # Nocturne：睡眠健康大数据分析与 AI 智能诊断平台
 
+[![Nocturne Sleep Platform CI](https://github.com/cdzjzxyz/nocturne-sleep-analytics/actions/workflows/ci.yml/badge.svg)](https://github.com/cdzjzxyz/nocturne-sleep-analytics/actions/workflows/ci.yml)
 [![Hadoop](https://img.shields.io/badge/Hadoop-3.2.1-red.svg)](https://hadoop.apache.org/)
 [![Spark](https://img.shields.io/badge/Spark-3.5.6-orange.svg)](https://spark.apache.org/)
 [![Hive](https://img.shields.io/badge/Hive-2.3.2-blue.svg)](https://hive.apache.org/)
@@ -29,7 +30,7 @@
 ```mermaid
 graph TD
     subgraph DataSource [原始数据源]
-        CSV["smartwatch_sleep_dataset.csv<br/>19,962 条有效可穿戴监测记录 / 2,000 用户"]
+        CSV["data/smartwatch_sleep_dataset.csv<br/>19,962 条有效可穿戴监测记录 / 2,000 用户"]
     end
 
     subgraph BigDataCluster [分布式大数据集群 · Docker]
@@ -89,6 +90,8 @@ graph TD
 
 ```plaintext
 .
+├── data/
+│   └── smartwatch_sleep_dataset.csv # 19,962 条真实可穿戴睡眠监测数据集
 ├── docker/
 │   ├── docker-compose.yml           # 3-DataNode HDFS + 2-Worker Spark + Hive + MySQL + ES
 │   ├── hadoop.env                   # Hadoop 集群环境变量
@@ -110,7 +113,9 @@ graph TD
 │   ├── src/main/resources/models/sleep_score_rf.pmml
 │   └── src/test/java/com/sleepdashboard/SecurityAndPmmlUnitTests.java
 ├── vue-frontend/                    # Vue 3 + Vite 5 + ECharts 5 / ECharts-GL 前端
-├── .github/workflows/ci.yml         # GitHub Actions CI（Maven JUnit + Vite Build）
+├── docs/examples/                   # 示例数据载荷（sample_import_data.json）
+├── scripts/start_project.bat        # Windows 快捷启动入口
+├── .github/workflows/ci.yml         # GitHub Actions CI（JUnit + 18 项 Python 大数据单测 + Vite Build）
 ├── .env.example                     # 环境变量配置模板
 ├── API_SPEC.md                      # 完整前后端 REST & SSE 接口规范
 ├── DESIGN.md                        # Obsidian Minimal 前端设计规范
@@ -179,7 +184,7 @@ pytest olap/test_olap_schema.py -v
 # HBase RowKey 加盐与 8 预分区均衡性单测（4/4 通过）
 pytest hbase/test_hbase_design.py -v
 ```
-仓库已配置 [.github/workflows/ci.yml](.github/workflows/ci.yml)，自动执行 Spring Boot JUnit 测试与 Vue 生产构建。
+仓库已配置 [.github/workflows/ci.yml](.github/workflows/ci.yml)，自动执行 Spring Boot JUnit 测试、18 项大数据 Python 单元测试与 Vue 生产构建。
 
 ---
 
@@ -187,7 +192,7 @@ pytest hbase/test_hbase_design.py -v
 
 新增独立轻量化实时告警链路（不干扰离线批处理栈，详见 [realtime/README.md](realtime/README.md)）：
 - `docker/docker-compose.realtime.yml`：无 ZooKeeper 的 **Kafka 3.8 KRaft** + **Flink 1.19**（含 `sleep_events` / `sleep_alerts` / `sleep_region_metrics` 3 分区 Topic 自动初始化）；
-- `realtime/producer.py`：读取 `smartwatch_sleep_dataset.csv` 模拟可穿戴手环 JSON 上报（支持 `--dry-run` 离线验证，实测前 2,000 条命中 299 条高危事件 / `14.95%`）；
+- `realtime/producer.py`：读取 `data/smartwatch_sleep_dataset.csv` 模拟可穿戴手环 JSON 上报（支持 `--dry-run` 离线验证，实测前 2,000 条命中 299 条高危事件 / `14.95%`）；
 - `realtime/flink_sleep_job.py`：PyFlink Table API / SQL 流作业，配置 `5s` 事件时间 **Watermark** 与 `30s` Checkpoint，双路输出高危告警（`spo2_min_pct < 93` / `apnea_risk_score >= 30` / `sleep_score < 50`）及 **5 分钟滚动窗口**区域指标；
 - `realtime/alert_sink.py` + `realtime/sql/rt_sleep_alert.sql`：基于 MD5 `alert_id` 幂等 Upsert 写入 MySQL `rt_sleep_alert`。
 

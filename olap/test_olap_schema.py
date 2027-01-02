@@ -15,7 +15,7 @@ ROOT = OLAP_DIR.parent
 
 
 def test_ch_columns_match_real_csv_header():
-    csv_path = ROOT / "smartwatch_sleep_dataset.csv"
+    csv_path = ROOT / "data" / "smartwatch_sleep_dataset.csv"
     with csv_path.open("r", encoding="utf-8", newline="") as f:
         header = set(csv.DictReader(f).fieldnames or [])
     missing = set(CH_COLUMNS) - header
@@ -53,6 +53,6 @@ def test_compose_avoids_hdfs_9000_collision():
 
 
 def test_tsv_loader_dry_run_on_real_csv():
-    payload, rows = prepare_tsv_payload(ROOT / "smartwatch_sleep_dataset.csv", limit=2000)
+    payload, rows = prepare_tsv_payload(ROOT / "data" / "smartwatch_sleep_dataset.csv", limit=2000)
     assert rows == 2000
     assert len(payload) > 0

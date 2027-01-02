@@ -19,7 +19,7 @@ from pathlib import Path
 
 from core import classify_sleep_alert, row_to_event
 
-DEFAULT_CSV = Path(__file__).resolve().parent.parent / "smartwatch_sleep_dataset.csv"
+DEFAULT_CSV = Path(__file__).resolve().parent.parent / "data" / "smartwatch_sleep_dataset.csv"
 
 
 def stream_events(

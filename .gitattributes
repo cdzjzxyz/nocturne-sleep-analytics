@@ -1,0 +1,3 @@
+# Exclude Vue dashboard frontend scaffolding from GitHub repository language statistics
+# so GitHub highlights the core Big Data (Spark / Hive / Flink) & Backend (Java / Python) stack.
+vue-frontend/** linguist-vendored
