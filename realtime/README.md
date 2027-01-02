@@ -31,14 +31,15 @@ flowchart LR
    - **DWD (`dwd_sleep_detail`) & DLQ (`dwd_sleep_dlq`)**：Flink 实时校验 `sleep_score (0–100)`、`heart_rate (30–220)`、`spo2 (70–100)` 物理边界，异常脏数据与超 Watermark 迟到数据分流至 DLQ 审计表，不污染下游指标；
    - **DWS (`dws_sleep_region_5m`)**：基于 5s Event-Time Watermark 执行 5 分钟滚动窗口聚合，按 `(region, device_model)` 实时计算事件数、去重 UV、平均睡眠分、最低血氧与高危率；
    - **ADS (`sleep_alerts` & ClickHouse `rt_ads_region_realtime_kpi`)**：高危分级告警经 MD5 `alert_id` 幂等 Upsert 入 MySQL；ClickHouse 物化视图 `mv_rt_dwd_to_ads` 在明细入库瞬间自动增量计算小时级实时 UV 与 P95 呼吸暂停风险。
-2. **CEP 复杂事件升级、告警防风暴与维表 Lookup Join（`realtime/core.py`）**：
-   - **`UserDimensionLookupCache`**：有界 LRU 维表缓存，实时补全用户风险分层，实测缓存命中率 **`97.9%`**（`93,169` hits / `2,000` misses）；
-   - **`CepAlertTracker`**：10 分钟滑动窗内同一用户连续 `>= 2` 次高危事件自动升级为 `CRITICAL_CEP`，明细落盘 ClickHouse **`sleep_rt.rt_dwd_sleep_cep_alerts`**（`ReplacingMergeTree(ingested_at)`，90 天 TTL）；
-   - **`AlertSuppressor`**：`900s` 冷却防风暴抑制，压测将 `13,950` 条单点候选收敛出 `8,181` 条 CEP 升级与 `5,792` 条静默抑制，最终写入 ADS **`8,158`** 条；
-   - **`dlq_reason_counts`**：按原因分桶审计（`spo2_out_of_bounds: 2,055`、`late_behind_watermark: 1,561`）。
+2. **Flink 1.19 SQL 原生 CEP / Lookup Join / 2PC + Python 参考算子对齐**：
+   - **`flink_sleep_job.py`（Flink SQL 层）**：
+     - **`dim_user_profile` JDBC Temporal Lookup Join**：`FOR SYSTEM_TIME AS OF ods.proc_time`，开启 `'lookup.cache' = 'PARTIAL'`（`max-rows=10000`、`expire-after-write=10 min`、`max-retries=3`）实时补全 `baseline_risk_tier`；
+     - **`MATCH_RECOGNIZE` CEP**：`PATTERN (HIGH{2,}) WITHIN INTERVAL '10' MINUTE` 检测连续高危事件并输出 `CRITICAL_CEP` 至 `sleep_cep_alerts`；
+     - **端到端 Exactly-Once / 2PC 配置**：Kafka Source `isolation.level=read_committed`，DWD / ADS / CEP Sink 配置 `sink.delivery-guarantee=exactly-once` + `sink.transactional-id-prefix`，并补充 `min-pause=10s`、`timeout=120s`、`RETAIN_ON_CANCELLATION` Checkpoint 调优。
+   - **`core.py`（Python 参考流算子层）**：`UserDimensionLookupCache`（LRU 缓存命中率 **`97.9%`**）、`CepAlertTracker`（10m ≥2 次升级 `CRITICAL_CEP`）、`AlertSuppressor`（`900s` 冷却抑制，`13,950` 候选 → `8,181` 升级 / `5,792` 抑制 / `8,158` 推送）与 `dlq_reason_counts`（`spo2_out_of_bounds: 2,055`、`late_behind_watermark: 1,561`），明细落盘 **`sleep_rt.rt_dwd_sleep_cep_alerts`**。
 3. **监控接口与前端视图**：
-   - Spring Boot 新增 **`GET /api/realtime/overview`**（`RealtimeController.java`），支持 `200ms` ClickHouse 存活探活并读取 [benchmark_report.json](benchmark_report.json) 快照；
-   - Vue 3 新增 **`Screen6Realtime.vue`**（路由 `/screen6`，`实时监控`），含 6 项 KPI 带、CEP 告警收敛漏斗、DLQ 死信原因分布、DWS 5m 按区域/设备切换图与分页窗口明细（注：已通过 `vite build` 与 CI，尚未启 MySQL 做实机浏览器截图）。
+   - Spring Boot 新增 **`GET /api/realtime/overview`**（`RealtimeController.java`），支持 `200ms` ClickHouse 存活探活；在线且有数据时直查 `rt_dws_sleep_region_5m` / `rt_dwd_sleep_cep_alerts` / `rt_dwd_sleep_dlq`（`data_source_mode: clickhouse_live`），否则回退 [benchmark_report.json](benchmark_report.json) 快照；
+   - Vue 3 新增 **`Screen6Realtime.vue`**（路由 `/screen6`，`实时监控`），支持 `自动刷新 10s` 轮询开关、6 项 KPI 带、CEP 告警收敛漏斗、DLQ 死信原因分布、DWS 5m 按区域/设备切换图与分页窗口明细（注：已通过 `vite build` 与 CI，尚未启 Docker/MySQL 做实机浏览器截图与 Kafka 2PC 集群压测）。
 4. **防生产踩坑配置**：
    - Flink 开启 `EXACTLY_ONCE` Checkpoint、`table.exec.source.idle-timeout = 30s`（防止空闲分区卡死全局 Watermark 推进）及 `table.exec.state.ttl = 1h`（防止状态无限膨胀）；
    - ClickHouse 写入侧采用 `MicroBatchClickHouseBuffer`（每 500 条或 2s 攒批 `JSONEachRow`），避免高频单条写触发 `Too many parts` 异常；DWD 表使用 `ReplacingMergeTree(ingested_at)` + `90 DAY TTL`。

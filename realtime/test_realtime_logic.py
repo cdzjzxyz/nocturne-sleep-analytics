@@ -128,10 +128,18 @@ def test_flink_realtime_dw_sql_contains_layers_and_tuning():
     all_sql = "\n".join(bundle["ddls"] + bundle["dmls"])
     for token in [
         "ods_sleep_events",
+        "dim_user_profile",
+        "FOR SYSTEM_TIME AS OF ods.proc_time",
+        "'lookup.cache' = 'PARTIAL'",
+        "'lookup.partial-cache.max-rows' = '10000'",
+        "'sink.delivery-guarantee' = 'exactly-once'",
         "dwd_sleep_detail",
         "dwd_sleep_dlq",
         "dws_sleep_region_5m",
         "sleep_alerts",
+        "sleep_cep_alerts",
+        "MATCH_RECOGNIZE",
+        "PATTERN (HIGH{2,}) WITHIN INTERVAL '10' MINUTE",
         "WATERMARK FOR event_time AS event_time - INTERVAL '5' SECOND",
         "TUMBLE(TABLE v_dwd_valid_sleep, DESCRIPTOR(event_time), INTERVAL '5' MINUTES)",
         "COUNT(DISTINCT user_id) AS unique_users",
