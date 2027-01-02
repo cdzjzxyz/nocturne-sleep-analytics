@@ -1,4 +1,5 @@
-"""Shared pure-Python telemetry parsing, region mapping, and alert rules for Nocturne real-time pipeline.
+"""Shared pure-Python telemetry parsing, DWD quality validation, dedup, Watermark late-event routing,
+and alert/window rules for the Nocturne Real-Time Data Warehouse (ODS -> DWD -> DWS -> ADS + DLQ).
 
 Aligned with Nocturne Screen 5 high-risk thresholds:
   - sleep_score < 50
@@ -34,10 +35,16 @@ def map_timezone_to_region(tz: str | None) -> str:
     return _TIMEZONE_REGION_MAP.get(prefix, "其他")
 
 
+def make_event_id(event: dict[str, Any]) -> str:
+    """Deterministic MD5 primary key for streaming deduplication and ClickHouse ReplacingMergeTree."""
+    raw = f"{event.get('user_id', '')}|{event.get('event_time', '')}|{event.get('device_model', '')}"
+    return hashlib.md5(raw.encode("utf-8")).hexdigest()[:16]
+
+
 def row_to_event(row: dict[str, str], event_time_iso: str | None = None) -> dict[str, Any]:
-    """Convert a CSV row from smartwatch_sleep_dataset.csv into a Kafka sleep_events payload."""
+    """Convert a CSV row from data/smartwatch_sleep_dataset.csv into a Kafka ODS sleep_events payload."""
     ts = event_time_iso or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    return {
+    ev: dict[str, Any] = {
         "user_id": row["user_id"].strip(),
         "date_recorded": row["date_recorded"].strip(),
         "region": map_timezone_to_region(row.get("timezone")),
@@ -52,10 +59,55 @@ def row_to_event(row: dict[str, str], event_time_iso: str | None = None) -> dict
         "insomnia_flag": int(float(row.get("insomnia_flag") or 0)),
         "event_time": ts,
     }
+    ev["event_id"] = make_event_id(ev)
+    return ev
+
+
+def validate_and_clean_dwd(event: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+    """
+    Real-time DWD physical boundary & schema DQ gate.
+    Returns (cleaned_dwd_event, None) if valid, or (None, reject_reason) for DLQ routing.
+    """
+    user_id = str(event.get("user_id") or "").strip()
+    if not user_id:
+        return None, "missing_user_id"
+
+    event_time = str(event.get("event_time") or "").strip()
+    try:
+        datetime.strptime(event_time, "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None, "invalid_event_time"
+
+    try:
+        sleep_score = int(event["sleep_score"])
+        hr = float(event["heart_rate_mean_bpm"])
+        spo2_mean = float(event["spo2_mean_pct"])
+        spo2_min = float(event["spo2_min_pct"])
+        apnea = int(event["apnea_risk_score"])
+        stress = int(event["stress_score"])
+    except (KeyError, TypeError, ValueError):
+        return None, "malformed_numeric_field"
+
+    if not (0 <= sleep_score <= 100):
+        return None, f"sleep_score_out_of_bounds({sleep_score})"
+    if not (30.0 <= hr <= 220.0):
+        return None, f"heart_rate_out_of_bounds({hr})"
+    if not (70.0 <= spo2_min <= 100.0) or not (70.0 <= spo2_mean <= 100.0):
+        return None, f"spo2_out_of_bounds({spo2_min}/{spo2_mean})"
+    if not (0 <= apnea <= 100) or not (0 <= stress <= 100):
+        return None, f"risk_or_stress_out_of_bounds({apnea}/{stress})"
+
+    cleaned = dict(event)
+    cleaned["user_id"] = user_id
+    cleaned["event_id"] = cleaned.get("event_id") or make_event_id(cleaned)
+    cleaned["is_high_risk"] = 1 if (
+        spo2_min < LOW_SPO2_THRESHOLD or apnea >= HIGH_APNEA_THRESHOLD or sleep_score < LOW_SCORE_THRESHOLD
+    ) else 0
+    return cleaned, None
 
 
 def classify_sleep_alert(event: dict[str, Any]) -> dict[str, Any] | None:
-    """Evaluate real-time alert rules mirroring Flink SQL filter logic."""
+    """Evaluate real-time ADS alert rules mirroring Flink SQL filter logic."""
     reasons: list[str] = []
     score = int(event["sleep_score"])
     spo2_min = float(event["spo2_min_pct"])
@@ -122,3 +174,109 @@ def aggregate_tumbling_window(
             }
         )
     return results
+
+
+def process_realtime_dw_stream(
+    events: Iterable[dict[str, Any]],
+    window_minutes: int = 5,
+    max_out_of_order_sec: int = 5,
+) -> dict[str, Any]:
+    """
+    Reference streaming execution engine mirroring Nocturne Flink 1.19 Real-Time DW semantics:
+      1. ODS -> DWD physical DQ gate (dirty rows routed to DLQ)
+      2. State-based streaming deduplication by deterministic event_id
+      3. Event-Time Watermark progression (max_event_ts - max_out_of_order_sec) with late-event side output to DLQ
+      4. DWS 5-minute tumbling window aggregation by (region, device_model) with unique user count & high-risk rate
+      5. ADS tiered high-risk alert extraction
+    """
+    seen_ids: set[str] = set()
+    max_seen_epoch: int | None = None
+    watermark_epoch: int | None = None
+    sec = window_minutes * 60
+
+    dwd_events: list[dict[str, Any]] = []
+    dlq_dirty: list[dict[str, Any]] = []
+    dlq_late: list[dict[str, Any]] = []
+    alerts: list[dict[str, Any]] = []
+    duplicate_count = 0
+    total_in = 0
+
+    dws_buckets: dict[tuple[str, str, str, str], list[dict[str, Any]]] = defaultdict(list)
+
+    for raw_ev in events:
+        total_in += 1
+        cleaned, reject_reason = validate_and_clean_dwd(raw_ev)
+        if cleaned is None:
+            dlq_dirty.append({"dlq_type": "dirty_data", "reject_reason": reject_reason, "payload": raw_ev})
+            continue
+
+        eid = cleaned["event_id"]
+        if eid in seen_ids:
+            duplicate_count += 1
+            continue
+        seen_ids.add(eid)
+
+        dt = datetime.strptime(cleaned["event_time"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+        ev_epoch = int(dt.timestamp())
+
+        # Advance bounded out-of-orderness watermark
+        if max_seen_epoch is None or ev_epoch > max_seen_epoch:
+            max_seen_epoch = ev_epoch
+            watermark_epoch = max_seen_epoch - max_out_of_order_sec
+
+        # Window close check: if the event's window already closed behind current watermark, side-output to DLQ
+        window_end_epoch = (ev_epoch // sec + 1) * sec
+        if watermark_epoch is not None and window_end_epoch <= watermark_epoch:
+            dlq_late.append(
+                {
+                    "dlq_type": "late_event",
+                    "reject_reason": f"late_behind_watermark(lag={watermark_epoch - ev_epoch}s)",
+                    "payload": cleaned,
+                }
+            )
+            continue
+
+        dwd_events.append(cleaned)
+        w_start = datetime.fromtimestamp((ev_epoch // sec) * sec, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        w_end = datetime.fromtimestamp(window_end_epoch, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        dws_buckets[(w_start, w_end, cleaned["region"], cleaned["device_model"])].append(cleaned)
+
+        alert = classify_sleep_alert(cleaned)
+        if alert is not None:
+            alerts.append(alert)
+
+    dws_windows: list[dict[str, Any]] = []
+    for (w_start, w_end, region, device_model), items in sorted(dws_buckets.items()):
+        n = len(items)
+        uv = len({i["user_id"] for i in items})
+        high_risk = sum(int(i["is_high_risk"]) for i in items)
+        dws_windows.append(
+            {
+                "window_start": w_start,
+                "window_end": w_end,
+                "region": region,
+                "device_model": device_model,
+                "event_count": n,
+                "unique_users": uv,
+                "avg_sleep_score": round(sum(float(i["sleep_score"]) for i in items) / n, 2),
+                "avg_spo2_min": round(sum(float(i["spo2_min_pct"]) for i in items) / n, 2),
+                "avg_stress_score": round(sum(float(i["stress_score"]) for i in items) / n, 2),
+                "high_risk_count": high_risk,
+                "high_risk_rate_pct": round(high_risk * 100.0 / n, 2),
+            }
+        )
+
+    return {
+        "total_in": total_in,
+        "dwd_valid_count": len(dwd_events),
+        "duplicate_dropped": duplicate_count,
+        "dlq_dirty_count": len(dlq_dirty),
+        "dlq_late_count": len(dlq_late),
+        "dws_window_count": len(dws_windows),
+        "alert_count": len(alerts),
+        "dwd_events": dwd_events,
+        "dws_windows": dws_windows,
+        "alerts": alerts,
+        "dlq_dirty": dlq_dirty,
+        "dlq_late": dlq_late,
+    }

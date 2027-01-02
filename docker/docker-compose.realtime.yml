@@ -46,9 +46,12 @@ services:
       - -c
       - |
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic sleep_events --partitions 3 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic dwd_sleep_detail --partitions 3 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic dwd_sleep_dlq --partitions 3 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic dws_sleep_region_5m --partitions 3 --replication-factor 1
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic sleep_alerts --partitions 3 --replication-factor 1
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic sleep_region_metrics --partitions 3 --replication-factor 1
-        echo "Kafka topics initialized."
+        echo "Real-Time DW Kafka topics initialized (ODS / DWD / DLQ / DWS / ADS)."
     networks:
       - realtime-net
 
@@ -84,5 +87,22 @@ services:
         taskmanager.numberOfTaskSlots: 2
     volumes:
       - ../realtime:/opt/flink/usrlib/realtime
+    networks:
+      - realtime-net
+
+  clickhouse-rt:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    container_name: nocturne-clickhouse-rt
+    hostname: clickhouse-rt
+    ports:
+      - "18123:8123"
+      - "19000:9000"
+    environment:
+      CLICKHOUSE_DB: sleep_rt
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD:-clickhouse123}"
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - ../realtime/sql/clickhouse_realtime_dw.sql:/docker-entrypoint-initdb.d/01_rt_dw.sql:ro
     networks:
       - realtime-net
